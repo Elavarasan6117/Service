@@ -380,6 +380,26 @@ export function LocationEditorCard({
           </div>
         )}
 
+        {!editing && current ? (
+          <div className="row" style={{ justifyContent: 'space-between', marginTop: 0 }}>
+            <span className="subtle">
+              {kind === 'warehouse' ? 'Warehouse code' : 'Service code'}: {form.code}
+            </span>
+            <div className="row">
+              {canWrite && (
+                <button type="button" className="btn btn--secondary" onClick={() => setEditing(true)}>
+                  Edit
+                </button>
+              )}
+              {canWrite && (
+                <button type="button" className="btn btn--secondary" onClick={remove} disabled={saving}>
+                  Delete
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
         <div className="field-row">
           <div className="field">
             <label>
@@ -512,11 +532,6 @@ export function LocationEditorCard({
               {saving && <span className="spinner" aria-hidden="true" />} Save
             </button>
           )}
-          {canWrite && !editing && (
-            <button type="button" className="btn btn--secondary" onClick={() => setEditing(true)}>
-              Edit
-            </button>
-          )}
           {canWrite && editing && !isNew && current && (
             <button
               type="button"
@@ -538,6 +553,8 @@ export function LocationEditorCard({
             </button>
           )}
         </div>
+          </>
+        )}
       </div>
     </div>
   )
