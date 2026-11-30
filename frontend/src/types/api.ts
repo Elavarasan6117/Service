@@ -218,6 +218,11 @@ export interface RoutePreviewResult {
   destinationLatitude: number
   destinationLongitude: number
   destinationAddress: string | null
+  serviceabilityStatus: 'AVAILABLE' | 'NOT_AVAILABLE' | 'NEEDS_VERIFICATION'
+  serviceabilityDistanceMeters: number | null
+  serviceabilityDurationSeconds: number | null
+  serviceabilityThresholdMeters: number
+  serviceabilityMessage: string | null
   nearestWarehouse: RoutePreviewOrigin | null
   nearestCustomer: RoutePreviewOrigin | null
   routes: RoutePreview[]

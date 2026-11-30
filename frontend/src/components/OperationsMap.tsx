@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { MapOperations, RouteOriginKind, RoutePreviewResult, ServiceabilityResult } from '../types/api'
-import { STATUS_MARKER_COLOR } from './StatusBadge'
 import { decodePolyline } from '../lib/polyline'
 
 interface Props {
@@ -242,7 +241,7 @@ export function OperationsMap({
     }
 
     for (const customer of data.customers) {
-      const color = STATUS_MARKER_COLOR[customer.serviceStatus] ?? '#7d8896'
+      const color = '#1a5fa8'
       const distance = customer.nearestServiceDistanceMeters != null
         ? `${(customer.nearestServiceDistanceMeters / 1000).toFixed(2)} km by road`
         : 'no road distance recorded'
@@ -397,7 +396,7 @@ export function OperationsMap({
 
     const origins: { kind: RouteOriginKind; origin: NonNullable<RoutePreviewResult['nearestWarehouse']>; color: string; label: string }[] = []
     if (routePreview.nearestWarehouse) origins.push({ kind: 'WAREHOUSE', origin: routePreview.nearestWarehouse, color: '#2563EB', label: 'W' })
-    if (routePreview.nearestCustomer) origins.push({ kind: 'CUSTOMER', origin: routePreview.nearestCustomer, color: '#E11D48', label: 'C' })
+    if (routePreview.nearestCustomer) origins.push({ kind: 'CUSTOMER', origin: routePreview.nearestCustomer, color: '#1a5fa8', label: 'C' })
     for (const item of origins) {
       const marker = new window.google!.maps.Marker({
         map,
@@ -421,7 +420,18 @@ export function OperationsMap({
       const decoded = decodePolyline(route.geometry)
       if (decoded.length < 2) continue
       const path = decoded.map(([lat, lng]) => ({ lat, lng }))
-      const color = kind === 'WAREHOUSE' ? '#2563EB' : '#E11D48'
+      if (kind === 'CUSTOMER' && routePreview.nearestCustomer) {
+        path[0] = {
+          lat: routePreview.nearestCustomer.latitude,
+          lng: routePreview.nearestCustomer.longitude,
+        }
+        if (draftPoint) path[path.length - 1] = { lat: draftPoint.latitude, lng: draftPoint.longitude }
+      }
+      const color = kind === 'WAREHOUSE'
+        ? '#2563EB'
+        : routePreview.serviceabilityStatus === 'AVAILABLE'
+          ? '#0f7b3d'
+          : routePreview.serviceabilityStatus === 'NOT_AVAILABLE' ? '#b4232b' : '#9a5b06'
       const selectedWeight = route.id === highlightedRouteId ? 9 : kind === 'WAREHOUSE' ? 8 : 6
       routeLinesRef.current.push(new window.google!.maps.Polyline({
         map,
@@ -533,6 +543,7 @@ export function OperationsMap({
       <div className="map-legend">
         <div className="map-legend__title">Legend</div>
         <div className="map-legend__row"><span className="map-legend__swatch map-legend__swatch--square" style={{ background: '#4b2e83' }} />Warehouse</div>
+        <div className="map-legend__row"><span className="map-legend__swatch" style={{ background: '#1a5fa8' }} />Existing customer</div>
         <div className="map-legend__row"><span className="map-legend__swatch" style={{ background: '#1a5fa8' }} />Existing service location</div>
         <div className="map-legend__row"><span className="map-legend__swatch" style={{ background: '#E11D48' }} />New customer</div>
         <div className="map-legend__row"><span className="map-legend__swatch" style={{ background: '#0f7b3d' }} />Available / nearest</div>

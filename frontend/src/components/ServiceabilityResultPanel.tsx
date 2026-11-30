@@ -1,10 +1,13 @@
-import type { ServiceabilityResult } from '../types/api'
+import type { RoutePreviewResult, ServiceabilityResult } from '../types/api'
 import { STATUS_PRESENTATION } from './StatusBadge'
 
 interface Props {
   result: ServiceabilityResult | null
   loading: boolean
   onRetry?: () => void
+  routePreview?: RoutePreviewResult | null
+  routePreviewLoading?: boolean
+  routePreviewError?: string | null
 }
 
 const km = (metres: number) => (metres / 1000).toFixed(2)
@@ -16,7 +19,76 @@ const km = (metres: number) => (metres / 1000).toFixed(2)
  * distance comparison of its own -- the backend is the source of truth for
  * serviceability, and the frontend renders its decision (brief section 33).
  */
-export function ServiceabilityResultPanel({ result, loading, onRetry }: Props) {
+export function ServiceabilityResultPanel({
+  result,
+  loading,
+  onRetry,
+  routePreview,
+  routePreviewLoading = false,
+  routePreviewError,
+}: Props) {
+  if (routePreviewLoading) {
+    return (
+      <div className="result-banner result-banner--info" role="status">
+        <div className="result-banner__headline"><span className="spinner" aria-hidden="true" /> CALCULATING</div>
+        <p className="subtle" style={{ margin: '8px 0 0' }}>Measuring actual road routes from eligible existing customers…</p>
+      </div>
+    )
+  }
+
+  if (routePreview || routePreviewError) {
+    const status = routePreview?.serviceabilityStatus ?? 'NEEDS_VERIFICATION'
+    const tone = status === 'AVAILABLE' ? 'available' : status === 'NOT_AVAILABLE' ? 'unavailable' : 'warning'
+    const nearest = routePreview?.nearestCustomer
+    return (
+      <div className={`result-banner result-banner--${tone}`} role="status">
+        <div className="result-banner__headline">
+          <span aria-hidden="true">{status === 'AVAILABLE' ? '✓' : status === 'NOT_AVAILABLE' ? '×' : '⚠'}</span>
+          {status}
+        </div>
+        <div className="result-grid">
+          <div>
+            <div className="result-item__label">Nearest existing customer</div>
+            <div className="result-item__value">{nearest?.name ?? 'Not verified'}</div>
+            {nearest?.address && <div className="result-item__sub">{nearest.address}</div>}
+          </div>
+          <div>
+            <div className="result-item__label">New customer address</div>
+            <div className="result-item__value">{routePreview?.destinationAddress ?? 'Pinned map location'}</div>
+          </div>
+          <div>
+            <div className="result-item__label">Actual road distance</div>
+            <div className="result-item__value result-item__value--big">
+              {routePreview?.serviceabilityDistanceMeters != null
+                ? `${(routePreview.serviceabilityDistanceMeters / 1000).toFixed(2)} km`
+                : 'Unavailable'}
+            </div>
+          </div>
+          <div>
+            <div className="result-item__label">Estimated driving time</div>
+            <div className="result-item__value">
+              {routePreview?.serviceabilityDurationSeconds != null
+                ? `About ${Math.max(1, Math.round(routePreview.serviceabilityDurationSeconds / 60))} min`
+                : 'Unavailable'}
+            </div>
+          </div>
+          <div>
+            <div className="result-item__label">Distance threshold</div>
+            <div className="result-item__value">
+              {routePreview ? `${(routePreview.serviceabilityThresholdMeters / 1000).toFixed(2)} km` : '—'}
+            </div>
+          </div>
+        </div>
+        {(routePreview?.serviceabilityMessage || routePreviewError) && (
+          <p className="subtle" style={{ margin: '10px 0 0' }}>
+            {routePreviewError ?? routePreview?.serviceabilityMessage}
+          </p>
+        )}
+        {routePreview && <div className="distance-basis"><span>Basis: <code>ROAD_DISTANCE</code></span></div>}
+      </div>
+    )
+  }
+
   if (loading) {
     return (
       <div className="result-banner result-banner--info">

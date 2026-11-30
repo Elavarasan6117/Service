@@ -291,6 +291,11 @@ class RoutePreviewResponse(CamelModel):
     destination_latitude: float
     destination_longitude: float
     destination_address: str | None = None
+    serviceability_status: str = "NEEDS_VERIFICATION"
+    serviceability_distance_meters: int | None = None
+    serviceability_duration_seconds: int | None = None
+    serviceability_threshold_meters: int
+    serviceability_message: str | None = None
     nearest_warehouse: PreviewOrigin | None
     nearest_customer: PreviewOrigin | None
     routes: list[PreviewRoute]

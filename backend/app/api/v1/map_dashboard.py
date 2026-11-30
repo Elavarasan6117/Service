@@ -59,10 +59,12 @@ IST = ZoneInfo(settings.TIMEZONE)
 async def preview_vehicle_routes(
     payload: RoutePreviewRequest,
     session: DbSession,
+    config: ConfigDep,
     user: User = Depends(require(Permission.VIEW)),
 ) -> RoutePreviewResponse:
     """Find road-nearest eligible origins and return independent route alternatives."""
     destination = Coordinate(payload.latitude, payload.longitude)
+    threshold_meters = await config.get_int(KEY_THRESHOLD)
     # A bounding box reduces database rows before exact geographic filtering.
     latitude_delta = payload.search_radius_km / 110.6
     longitude_delta = payload.search_radius_km / (
@@ -133,7 +135,7 @@ async def preview_vehicle_routes(
         )[:payload.candidate_limit_per_type]
     ]
     provider = get_routing_provider()
-    cache_key = _route_preview_cache_key(payload, provider.name, candidates)
+    cache_key = _route_preview_cache_key(payload, provider.name, candidates, threshold_meters)
     cached = await _get_route_preview_cache(cache_key)
     if cached is not None:
         return cached
@@ -212,8 +214,11 @@ async def preview_vehicle_routes(
             destination_latitude=payload.latitude,
             destination_longitude=payload.longitude,
             destination_address=payload.destination_address,
+            serviceability_status="NEEDS_VERIFICATION",
+            serviceability_threshold_meters=threshold_meters,
+            serviceability_message=message,
             nearest_warehouse=fallback_by_kind["WAREHOUSE"],
-            nearest_customer=fallback_by_kind["CUSTOMER"],
+            nearest_customer=None,
             routes=[],
             warehouse_route_status=route_status["WAREHOUSE"],
             customer_route_status=route_status["CUSTOMER"],
@@ -249,14 +254,16 @@ async def preview_vehicle_routes(
                     "selection_basis": "ROAD_DISTANCE",
                 }), coordinate, leg.distance_meters, leg.duration_seconds))
 
-    # Keep road-ranked origins when available. If the matrix operation itself
-    # fails, retain the closest geographic candidate so its identity is still
-    # visible while Compute Routes is attempted independently for each type.
+    # Keep road-ranked origins when available. A geographic fallback remains
+    # useful for the warehouse comparison, but cannot identify the nearest
+    # customer or support a serviceability decision.
     selected: list[tuple[PreviewOrigin, Coordinate, int, int | None]] = []
     for kind in ("WAREHOUSE", "CUSTOMER"):
         match = next((row for row in sorted(road_ranked, key=lambda row: row[2]) if row[0].kind == kind), None)
         if match:
             selected.append(match)
+            continue
+        if kind == "CUSTOMER":
             continue
         fallback = next((row for row in candidates if row[0].kind == kind), None)
         if fallback:
@@ -302,11 +309,51 @@ async def preview_vehicle_routes(
                 ),
             ))
     routes.sort(key=lambda route: route.distance_meters)
+    nearest_customer = next(
+        (row[0] for row in selected if row[0].kind == "CUSTOMER"), None
+    )
+    shortest_customer_route = min(
+        (route for route in routes if route.origin.kind == "CUSTOMER"),
+        key=lambda route: route.distance_meters,
+        default=None,
+    )
+    serviceability_status = "NEEDS_VERIFICATION"
+    serviceability_distance = None
+    serviceability_duration = None
+    serviceability_message = route_message["CUSTOMER"]
+    if (
+        nearest_customer is not None
+        and route_status["CUSTOMER"] == "CALCULATED_UNVERIFIED"
+        and shortest_customer_route is not None
+        and shortest_customer_route.geometry
+        and shortest_customer_route.geometry_format == "encoded_polyline_5"
+    ):
+        serviceability_distance = shortest_customer_route.distance_meters
+        serviceability_duration = shortest_customer_route.duration_seconds
+        serviceability_status = (
+            "AVAILABLE"
+            if serviceability_distance <= threshold_meters
+            else "NOT_AVAILABLE"
+        )
+        serviceability_message = None
+        nearest_customer = nearest_customer.model_copy(update={
+            "distance_meters": serviceability_distance,
+            "duration_seconds": serviceability_duration,
+        })
+    elif serviceability_message is None:
+        serviceability_message = (
+            "An actual road distance and drawable route could not be verified."
+        )
     response = RoutePreviewResponse(
         destination_latitude=payload.latitude, destination_longitude=payload.longitude,
         destination_address=payload.destination_address,
+        serviceability_status=serviceability_status,
+        serviceability_distance_meters=serviceability_distance,
+        serviceability_duration_seconds=serviceability_duration,
+        serviceability_threshold_meters=threshold_meters,
+        serviceability_message=serviceability_message,
         nearest_warehouse=next((row[0] for row in selected if row[0].kind == "WAREHOUSE"), None),
-        nearest_customer=next((row[0] for row in selected if row[0].kind == "CUSTOMER"), None),
+        nearest_customer=nearest_customer,
         routes=routes,
         warehouse_route_status=route_status["WAREHOUSE"],
         customer_route_status=route_status["CUSTOMER"],
@@ -325,6 +372,7 @@ def _route_preview_cache_key(
     payload: RoutePreviewRequest,
     provider_name: str,
     candidates: list[tuple[PreviewOrigin, Coordinate, float, str]],
+    threshold_meters: int,
 ) -> str:
     snapshot = [
         (
@@ -339,10 +387,11 @@ def _route_preview_cache_key(
     request_key = (
         f"{provider_name}:{payload.latitude:.6f}:{payload.longitude:.6f}:"
         f"{payload.destination_address or ''}:{payload.search_radius_km:g}:"
-        f"{payload.candidate_limit_per_type}:{payload.exclude_customer_id or ''}:{fingerprint}"
+        f"{payload.candidate_limit_per_type}:{payload.exclude_customer_id or ''}:"
+        f"{threshold_meters}:{fingerprint}"
     )
     digest = hashlib.sha256(request_key.encode()).hexdigest()
-    return f"route-preview:v1:{digest}"
+    return f"route-preview:v2:{digest}"
 
 
 async def _get_route_preview_cache(key: str) -> RoutePreviewResponse | None:

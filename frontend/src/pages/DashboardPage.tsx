@@ -370,6 +370,9 @@ export function DashboardPage({
               result={result}
               loading={checking}
               onRetry={retryCheck}
+              routePreview={routePreview}
+              routePreviewLoading={routeLoading}
+              routePreviewError={routeError}
             />
             {pendingMove && activeCustomer && canAdjustLocation && (
               <div className="row" style={{ marginTop: 13 }}>
