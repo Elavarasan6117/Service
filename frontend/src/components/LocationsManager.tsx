@@ -51,6 +51,7 @@ export function LocationsManager({
   const [serviceLocations, setServiceLocations] = useState<Entry<ServiceLocation>[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [searchTerm, setSearchTerm] = useState('')
   const [activeCard, setActiveCard] = useState<{ listKind: Kind; key: string } | null>(null)
 
   const load = async () => {
@@ -86,6 +87,8 @@ export function LocationsManager({
 
   const isActive = (listKind: Kind, key: string) =>
     activeCard?.listKind === listKind && activeCard.key === key
+  const matchingWarehouses = filteredWarehouses(warehouses, searchTerm)
+  const matchingServiceLocations = filteredServiceLocations(serviceLocations, searchTerm)
 
   return (
     <div className="card">
@@ -101,6 +104,17 @@ export function LocationsManager({
           <div className="empty">Loading locations…</div>
         ) : (
           <>
+            <div className="field" style={{ maxWidth: 560, marginBottom: 18 }}>
+              <label htmlFor="location-search">Search locations</label>
+              <input
+                id="location-search"
+                type="search"
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+                placeholder="Search by name, code, address, area, city, or pincode"
+                autoComplete="off"
+              />
+            </div>
             <div className="result-item__label" style={{ marginBottom: 8 }}>
               Warehouse Locations
             </div>
@@ -109,7 +123,12 @@ export function LocationsManager({
                 No warehouse locations yet.
               </div>
             )}
-            {warehouses.map((entry) => (
+            {warehouses.length > 0 && !matchingWarehouses.length && (
+              <div className="empty" style={{ marginBottom: 12 }}>
+                No warehouse locations match this search.
+              </div>
+            )}
+            {matchingWarehouses.map((entry) => (
               <LocationEditorCard
                 key={entry.key}
                 kind="warehouse"
@@ -172,7 +191,12 @@ export function LocationsManager({
                 No service locations yet.
               </div>
             )}
-            {serviceLocations.map((entry) => (
+            {serviceLocations.length > 0 && !matchingServiceLocations.length && (
+              <div className="empty" style={{ marginBottom: 12 }}>
+                No service locations match this search.
+              </div>
+            )}
+            {matchingServiceLocations.map((entry) => (
               <LocationEditorCard
                 key={entry.key}
                 kind="service"
@@ -232,4 +256,31 @@ export function LocationsManager({
       </div>
     </div>
   )
+}
+
+function filteredWarehouses(entries: Entry<Warehouse>[], searchTerm: string) {
+  return entries.filter(({ saved }) => !saved || matchesSearch(searchTerm, [
+    saved.warehouseName,
+    saved.warehouseCode,
+    saved.address,
+    saved.city,
+    saved.pincode,
+  ]))
+}
+
+function filteredServiceLocations(entries: Entry<ServiceLocation>[], searchTerm: string) {
+  return entries.filter(({ saved }) => !saved || matchesSearch(searchTerm, [
+    saved.locationName,
+    saved.serviceCode,
+    saved.address,
+    saved.area,
+    saved.serviceArea,
+    saved.city,
+    saved.pincode,
+  ]))
+}
+
+function matchesSearch(searchTerm: string, values: (string | null | undefined)[]) {
+  const query = searchTerm.trim().toLocaleLowerCase()
+  return !query || values.some((value) => value?.toLocaleLowerCase().includes(query))
 }
