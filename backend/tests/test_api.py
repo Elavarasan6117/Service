@@ -104,12 +104,17 @@ def test_route_preview_maps_google_permission_failures_to_actionable_errors():
 async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is_denied(
     client, ops_user, warehouse, session, monkeypatch
 ):
-    customer = Customer(
-        customer_code="C-ROUTE-MATRIX-DENIED", customer_name="Eligible customer",
+    nearby_customer = Customer(
+        customer_code="C-ROUTE-MATRIX-DENIED-NEAR", customer_name="Geographically nearest customer",
         address="Test Road, Chennai", city="Chennai",
         latitude=Decimal("13.0795000"), longitude=Decimal("80.2680000"),
     )
-    session.add(customer)
+    road_nearest_customer = Customer(
+        customer_code="C-ROUTE-MATRIX-DENIED-ROAD", customer_name="Road-nearest customer",
+        address="Another Test Road, Chennai", city="Chennai",
+        latitude=Decimal("13.0900000"), longitude=Decimal("80.2700000"),
+    )
+    session.add_all([nearby_customer, road_nearest_customer])
     await session.commit()
 
     class MatrixDeniedButRoutesAvailable:
@@ -123,9 +128,10 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
 
         async def get_driving_routes(self, origin, destination):
             is_warehouse = origin.latitude == float(warehouse.latitude)
+            is_road_nearest_customer = origin.latitude == float(road_nearest_customer.latitude)
             return [RouteDetail(
-                distance_meters=3100 if is_warehouse else 1700,
-                duration_seconds=420 if is_warehouse else 240,
+                distance_meters=3100 if is_warehouse else 1200 if is_road_nearest_customer else 1900,
+                duration_seconds=420 if is_warehouse else 180 if is_road_nearest_customer else 270,
                 geometry="_p~iF~ps|U_ulLnnqC_mqNvxq`@",
                 geometry_format="encoded_polyline_5",
                 provider=self.name,
@@ -143,15 +149,24 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["nearestWarehouse"]["name"] == warehouse.warehouse_name
-    assert body["nearestCustomer"] is None
+    assert body["nearestCustomer"]["id"] == str(road_nearest_customer.id)
+    assert body["nearestCustomer"]["name"] == "Road-nearest customer"
+    assert body["nearestCustomer"]["selectionBasis"] == "ROAD_DISTANCE"
+    assert body["nearestCustomer"]["distanceMeters"] == 1200
+    customer_route = next(
+        route for route in body["routes"] if route["origin"]["kind"] == "CUSTOMER"
+    )
+    assert customer_route["origin"]["id"] == str(road_nearest_customer.id)
+    assert customer_route["distanceMeters"] == 1200
     assert body["nearestWarehouse"]["selectionBasis"] == "GEOGRAPHIC_FALLBACK"
-    assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE"}
-    assert {route["distanceMeters"] for route in body["routes"]} == {3100}
+    assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE", "CUSTOMER"}
+    assert {route["distanceMeters"] for route in body["routes"]} == {1200, 3100}
     assert body["warehouseRouteStatus"] == "CALCULATED_UNVERIFIED"
-    assert body["customerRouteStatus"] == "ROUTING_PERMISSION_DENIED"
-    assert body["serviceabilityStatus"] == "NEEDS_VERIFICATION"
-    assert body["serviceabilityDistanceMeters"] is None
+    assert body["customerRouteStatus"] == "CALCULATED_UNVERIFIED"
+    assert body["serviceabilityStatus"] == "AVAILABLE"
+    assert body["serviceabilityDistanceMeters"] == 1200
     assert body["serviceabilityThresholdMeters"] == 2000
+    assert "individually calculated road routes" in body["customerRouteMessage"]
     assert "road-distance ranking was unavailable" in body["warehouseRouteMessage"]
 
 
