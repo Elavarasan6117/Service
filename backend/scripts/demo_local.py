@@ -97,7 +97,6 @@ LOCATIONS = [
     ("SRV-TNG-002", "Kumar Agencies",     13.0445, 80.2298, "T. Nagar",     "RT-CENTRAL-03"),
     ("SRV-ADY-001", "Chennai Sweets",     13.0067, 80.2570, "Adyar",        "RT-SOUTH-02"),
     ("SRV-VEL-001", "Velachery Mart",     12.9756, 80.2207, "Velachery",    "RT-SOUTH-03"),
-    ("SRV-GUI-001", "Guindy Stores",      13.0067, 80.2206, "Guindy",       "RT-SOUTH-04"),
     ("SRV-POR-001", "Porur Distributors", 13.0359, 80.1567, "Porur",        "RT-WEST-01"),
 ]
 
