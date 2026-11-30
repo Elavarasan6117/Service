@@ -39,7 +39,7 @@ from app.schemas.misc import (
 from app.services.config_service import KEY_THRESHOLD
 from app.services.spatial_search import SpatialSearchService
 from app.providers.base import Coordinate, RouteDetail
-from app.providers.registry import get_routing_provider
+from app.providers.registry import get_route_preview_provider
 from app.models.user import User
 from app.schemas.misc import (
     PreviewOrigin,
@@ -136,7 +136,7 @@ async def preview_vehicle_routes(
             key=lambda candidate: candidate[2],
         )[:payload.candidate_limit_per_type]
     ]
-    provider = get_routing_provider()
+    provider = get_route_preview_provider()
     cache_key = _route_preview_cache_key(payload, provider.name, candidates, threshold_meters)
     cached = await _get_route_preview_cache(cache_key)
     if cached is not None:

@@ -143,7 +143,7 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
             )]
 
     monkeypatch.setattr(
-        "app.api.v1.map_dashboard.get_routing_provider",
+        "app.api.v1.map_dashboard.get_route_preview_provider",
         lambda: MatrixDeniedButRoutesAvailable(),
     )
     response = await client.post(
@@ -205,7 +205,7 @@ async def test_route_preview_retains_starting_locations_on_google_403(
             raise self._denied()
 
     monkeypatch.setattr(
-        "app.api.v1.map_dashboard.get_routing_provider",
+        "app.api.v1.map_dashboard.get_route_preview_provider",
         lambda: DeniedProvider(),
     )
     response = await client.post(
@@ -266,7 +266,7 @@ async def test_route_preview_uses_active_warehouse_and_returns_road_route(
             )]
 
     monkeypatch.setattr(
-        "app.api.v1.map_dashboard.get_routing_provider",
+        "app.api.v1.map_dashboard.get_route_preview_provider",
         lambda: StubRoadProvider(),
     )
     response = await client.post(
@@ -315,7 +315,7 @@ async def test_route_preview_keeps_warehouse_route_when_customer_route_fails(
             )]
 
     monkeypatch.setattr(
-        "app.api.v1.map_dashboard.get_routing_provider",
+        "app.api.v1.map_dashboard.get_route_preview_provider",
         lambda: PartialFailureProvider(),
     )
     response = await client.post(
@@ -390,7 +390,7 @@ async def test_route_preview_selects_road_nearest_eligible_origins_and_skips_unr
             )]
 
     monkeypatch.setattr(
-        "app.api.v1.map_dashboard.get_routing_provider",
+        "app.api.v1.map_dashboard.get_route_preview_provider",
         lambda: StubRoadProvider(),
     )
     response = await client.post(
@@ -441,7 +441,7 @@ async def test_route_preview_marks_road_distance_over_threshold_not_available(
             )]
 
     monkeypatch.setattr(
-        "app.api.v1.map_dashboard.get_routing_provider",
+        "app.api.v1.map_dashboard.get_route_preview_provider",
         lambda: StubRoadProvider(),
     )
     response = await client.post(

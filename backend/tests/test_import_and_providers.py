@@ -219,6 +219,7 @@ def test_route_preview_can_use_osrm_without_changing_google_serviceability_provi
 
     monkeypatch.setattr(settings, "ROUTE_PREVIEW_PROVIDER", "osrm")
     monkeypatch.setattr(settings, "ROUTING_PROVIDER", "google_maps")
+    monkeypatch.setattr(settings, "OSRM_BASE_URL", "https://osrm.internal")
     monkeypatch.setattr(registry, "_route_preview", None)
     monkeypatch.setattr(registry, "_routing", None)
 
@@ -228,6 +229,25 @@ def test_route_preview_can_use_osrm_without_changing_google_serviceability_provi
     assert registry._routing is None
 
     registry._route_preview = None
+
+
+def test_route_preview_uses_google_when_optional_osrm_endpoint_is_missing(monkeypatch):
+    from app.core.config import settings
+    from app.providers.google import GoogleMapsProvider
+    from app.providers.registry import get_route_preview_provider
+    import app.providers.registry as registry
+
+    monkeypatch.setattr(settings, "ROUTE_PREVIEW_PROVIDER", "osrm")
+    monkeypatch.setattr(settings, "ROUTING_PROVIDER", "google_maps")
+    monkeypatch.setattr(settings, "OSRM_BASE_URL", "")
+    monkeypatch.setattr(registry, "_route_preview", None)
+    monkeypatch.setattr(registry, "_routing", None)
+
+    preview_provider = get_route_preview_provider()
+    assert isinstance(preview_provider.inner, GoogleMapsProvider)
+    assert registry._route_preview is None
+
+    registry._routing = None
 
 
 async def test_google_serviceability_uses_routes_matrix_and_parses_road_distances(monkeypatch):

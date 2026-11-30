@@ -150,7 +150,9 @@ export function RoutePreviewPanel({
             {comparison.timeDifference && <span>{comparison.timeDifference}</span>}
             {(!warehouseRoute || !customerRoute) && <span>Comparison is partial because one route is unavailable.</span>}
           </div>
-          <p className="route-preview__attribution">Driving routes: Google Maps Routes API. Map data © Google.</p>
+          <p className="route-preview__attribution">
+            Driving routes: {result.routes[0]?.provider === 'osrm' ? 'OSRM' : 'Google Maps Routes API'}. Map data © Google.
+          </p>
         </>
       )}
     </section>

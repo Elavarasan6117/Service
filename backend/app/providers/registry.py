@@ -98,6 +98,18 @@ def get_route_preview_provider() -> ResilientRoutingProvider:
     # Preview routing is configured independently so replacing OSRM preview
     # traffic never changes serviceability calculations or Google geocoding.
     key = configured or ("osrm" if routing_key == "fake" else routing_key)
+    # OSRM is optional. If it is selected as the default preview provider but
+    # has no endpoint configured, keep route previews on the application's
+    # configured real routing provider instead of returning a guaranteed
+    # configuration error for every selected location.
+    if key == "osrm" and not settings.OSRM_BASE_URL.strip():
+        logger.info(
+            "route_preview_provider_fallback",
+            configured_provider=key,
+            fallback_provider=routing_key,
+            reason="OSRM_BASE_URL is not configured",
+        )
+        return get_routing_provider()
     if key == routing_key:
         return get_routing_provider()
     if _route_preview is None:
