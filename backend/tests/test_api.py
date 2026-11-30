@@ -104,17 +104,22 @@ def test_route_preview_maps_google_permission_failures_to_actionable_errors():
 async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is_denied(
     client, ops_user, warehouse, session, monkeypatch
 ):
-    nearby_customer = Customer(
-        customer_code="C-ROUTE-MATRIX-DENIED-NEAR", customer_name="Geographically nearest customer",
+    nearby_customer = ServiceLocation(
+        service_code="SRV-ROUTE-MATRIX-DENIED-NEAR", location_name="Geographically nearest customer",
         address="Test Road, Chennai", city="Chennai",
         latitude=Decimal("13.0795000"), longitude=Decimal("80.2680000"),
     )
-    road_nearest_customer = Customer(
-        customer_code="C-ROUTE-MATRIX-DENIED-ROAD", customer_name="Road-nearest customer",
+    road_nearest_customer = ServiceLocation(
+        service_code="SRV-ROUTE-MATRIX-DENIED-ROAD", location_name="Road-nearest customer",
         address="Another Test Road, Chennai", city="Chennai",
         latitude=Decimal("13.0900000"), longitude=Decimal("80.2700000"),
     )
-    session.add_all([nearby_customer, road_nearest_customer])
+    customer_record = Customer(
+        customer_code="C-ROUTE-WRONG-SOURCE", customer_name="Customer table decoy",
+        address="Customer record, Chennai", city="Chennai",
+        latitude=Decimal("13.0800000"), longitude=Decimal("80.2700000"),
+    )
+    session.add_all([nearby_customer, road_nearest_customer, customer_record])
     await session.commit()
 
     class MatrixDeniedButRoutesAvailable:
@@ -158,6 +163,7 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
     )
     assert customer_route["origin"]["id"] == str(road_nearest_customer.id)
     assert customer_route["distanceMeters"] == 1200
+    assert all(route["origin"]["id"] != str(customer_record.id) for route in body["routes"])
     assert body["nearestWarehouse"]["selectionBasis"] == "GEOGRAPHIC_FALLBACK"
     assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE", "CUSTOMER"}
     assert {route["distanceMeters"] for route in body["routes"]} == {1200, 1900, 3100}
@@ -174,8 +180,8 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
 async def test_route_preview_retains_starting_locations_on_google_403(
     client, ops_user, warehouse, session, monkeypatch
 ):
-    customer = Customer(
-        customer_code="C-ROUTE-403", customer_name="403 customer origin",
+    customer = ServiceLocation(
+        service_code="SRV-ROUTE-403", location_name="403 customer origin",
         address="Test Road, Chennai", city="Chennai",
         latitude=Decimal("13.0795000"), longitude=Decimal("80.2680000"),
     )
@@ -232,7 +238,7 @@ async def test_route_preview_explains_missing_origin_records(client, ops_user):
     assert body["warehouseRouteStatus"] == "NO_ACTIVE_WAREHOUSE"
     assert body["customerRouteStatus"] == "NO_ELIGIBLE_EXISTING_CUSTOMER"
     assert "No active Warehouse" in body["warehouseRouteMessage"]
-    assert "No other existing Customer" in body["customerRouteMessage"]
+    assert "No active customer location" in body["customerRouteMessage"]
 
 
 async def test_route_preview_uses_active_warehouse_and_returns_road_route(
@@ -285,8 +291,8 @@ async def test_route_preview_uses_active_warehouse_and_returns_road_route(
 async def test_route_preview_keeps_warehouse_route_when_customer_route_fails(
     client, ops_user, warehouse, session, monkeypatch
 ):
-    customer = Customer(
-        customer_code="C-ROUTE-FAIL", customer_name="Customer origin",
+    customer = ServiceLocation(
+        service_code="SRV-ROUTE-FAIL", location_name="Customer origin",
         address="Test Road, Chennai", city="Chennai",
         latitude=Decimal("13.0795000"), longitude=Decimal("80.2680000"),
     )
@@ -338,8 +344,8 @@ async def test_route_preview_selects_road_nearest_eligible_origins_and_skips_unr
         status=EntityStatus.ACTIVE,
     )
     customers = [
-        Customer(
-            customer_code=f"C-ROUTE-{index}", customer_name=f"Route Customer {index}",
+        ServiceLocation(
+            service_code=f"SRV-ROUTE-{index}", location_name=f"Route Customer {index}",
             address="Test Road, Chennai", city="Chennai",
             latitude=Decimal(latitude), longitude=Decimal(longitude),
         )
@@ -413,8 +419,8 @@ async def test_route_preview_selects_road_nearest_eligible_origins_and_skips_unr
 async def test_route_preview_marks_road_distance_over_threshold_not_available(
     client, ops_user, session, monkeypatch
 ):
-    customer = Customer(
-        customer_code="C-ROUTE-OVER", customer_name="Road-distant customer",
+    customer = ServiceLocation(
+        service_code="SRV-ROUTE-OVER", location_name="Road-distant customer",
         address="Existing address", city="Chennai",
         latitude=Decimal("13.0795000"), longitude=Decimal("80.2680000"),
     )

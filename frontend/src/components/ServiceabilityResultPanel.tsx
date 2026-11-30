@@ -31,7 +31,7 @@ export function ServiceabilityResultPanel({
     return (
       <div className="result-banner result-banner--info" role="status">
         <div className="result-banner__headline"><span className="spinner" aria-hidden="true" /> CALCULATING</div>
-        <p className="subtle" style={{ margin: '8px 0 0' }}>Measuring actual road routes from eligible existing customers…</p>
+        <p className="subtle" style={{ margin: '8px 0 0' }}>Measuring actual road routes from active customer locations…</p>
       </div>
     )
   }
@@ -48,7 +48,7 @@ export function ServiceabilityResultPanel({
         </div>
         <div className="result-grid">
           <div>
-            <div className="result-item__label">Nearest existing customer</div>
+            <div className="result-item__label">Nearest existing customer location</div>
             <div className="result-item__value">{nearest?.name ?? 'Not verified'}</div>
             {nearest?.address && <div className="result-item__sub">{nearest.address}</div>}
           </div>

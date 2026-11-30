@@ -35,8 +35,8 @@ const statusText: Record<string, string> = {
   ROUTING_INVALID_RESPONSE: 'The routing provider returned an invalid response.',
   NO_NEARBY_LOCATION: 'No eligible origin was found within the selected search radius.',
   NO_ACTIVE_WAREHOUSE: 'No active warehouse with valid coordinates is configured.',
-  NO_ELIGIBLE_EXISTING_CUSTOMER: 'No other customer with valid coordinates is available as a route origin.',
-  MISSING_COORDINATES: 'Existing customer records were found, but none have valid coordinates.',
+  NO_ELIGIBLE_EXISTING_CUSTOMER: 'No active customer location with valid coordinates is available as a route origin.',
+  MISSING_COORDINATES: 'Active customer locations were found, but none have valid coordinates.',
   NO_DRIVING_ROUTE: 'No four-wheeler driving route is available for the selected origin.',
   ROUTE_SERVICE_UNAVAILABLE: 'The routing provider is temporarily unavailable. Please retry.',
   ROUTE_UNAVAILABLE: 'A driving route could not be calculated. Please retry.',
@@ -70,7 +70,7 @@ export function RoutePreviewPanel({
       <header className="route-preview__header">
         <div>
           <h3>Four-wheeler route comparison</h3>
-          <p>All customer candidate routes are shown; the nearest road-distance customer is selected by default.</p>
+          <p>All active customer-location routes are shown; the nearest by road distance is selected by default.</p>
         </div>
         <div className="route-preview__settings">
           <label>
@@ -107,9 +107,9 @@ export function RoutePreviewPanel({
         <>
           {result.message && <p className="route-preview__empty">{result.message}</p>}
           <div className="route-preview__legend" aria-label="Route colours">
-            <span><i className="route-preview__swatch" style={{ background: '#667085' }} />Gray lines show other eligible customers</span>
+            <span><i className="route-preview__swatch" style={{ background: '#667085' }} />Gray lines show other active customer locations</span>
             <span><i className="route-preview__swatch route-preview__swatch--warehouse" />Blue · Warehouse → New Customer</span>
-            <span><i className="route-preview__swatch route-preview__swatch--customer" />Red · Existing Customer → New Customer</span>
+            <span><i className="route-preview__swatch" style={{ background: result.serviceabilityStatus === 'AVAILABLE' ? '#0f7b3d' : result.serviceabilityStatus === 'NOT_AVAILABLE' ? '#b4232b' : '#9a5b06' }} />Selected customer serviceability route</span>
           </div>
           <div className="route-preview__routes">
             <RouteCard
@@ -129,7 +129,7 @@ export function RoutePreviewPanel({
             />
             <RouteCard
               kind="CUSTOMER"
-              title="Existing Customer to New Customer"
+              title="Existing customer location to New Customer"
               routes={customerRoutes}
               selected={customerRoute}
               fallbackOrigin={result.nearestCustomer}

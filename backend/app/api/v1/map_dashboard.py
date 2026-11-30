@@ -12,7 +12,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy import Numeric, cast, func, select
+from sqlalchemy import Numeric, cast, func, or_, select
 
 from app.api.deps import ConfigDep, DbSession, require
 from app.core.config import settings
@@ -83,17 +83,19 @@ async def preview_vehicle_routes(
         )
     )).scalars().all()
     customer_filters = [
-        Customer.latitude.is_not(None),
-        Customer.longitude.is_not(None),
-        Customer.latitude.between(-90, 90),
-        Customer.longitude.between(-180, 180),
-        Customer.latitude.between(min_lat, max_lat),
-        Customer.longitude.between(min_lng, max_lng),
+        ServiceLocation.status == LocationStatus.ACTIVE,
+        ServiceLocation.latitude.is_not(None),
+        ServiceLocation.longitude.is_not(None),
+        ServiceLocation.latitude.between(min_lat, max_lat),
+        ServiceLocation.longitude.between(min_lng, max_lng),
     ]
     if payload.exclude_customer_id:
-        customer_filters.append(Customer.id != payload.exclude_customer_id)
-    existing_customers = (await session.execute(
-        select(Customer).where(*customer_filters)
+        customer_filters.append(or_(
+            ServiceLocation.customer_id.is_(None),
+            ServiceLocation.customer_id != payload.exclude_customer_id,
+        ))
+    existing_locations = (await session.execute(
+        select(ServiceLocation).where(*customer_filters)
     )).scalars().all()
 
     def distance_km(lat: float, lng: float) -> float:
@@ -113,14 +115,14 @@ async def preview_vehicle_routes(
                 address=item.address, selection_basis="GEOGRAPHIC_FALLBACK",
             )
             candidates.append((origin, Coordinate(lat, lng), air, item.updated_at.isoformat()))
-    for item in existing_customers:
+    for item in existing_locations:
         lat, lng = float(item.latitude), float(item.longitude)
         air = distance_km(lat, lng)
         if air <= payload.search_radius_km:
             origin = PreviewOrigin(
-                id=item.id, name=item.customer_name, kind="CUSTOMER",
+                id=item.id, name=item.location_name, kind="CUSTOMER",
                 latitude=lat, longitude=lng, distance_meters=None,
-                address=item.formatted_address or item.address,
+                address=item.address,
                 selection_basis="GEOGRAPHIC_FALLBACK",
             )
             candidates.append((origin, Coordinate(lat, lng), air, item.updated_at.isoformat()))
@@ -167,14 +169,15 @@ async def preview_vehicle_routes(
             )
 
     customer_count_query = select(
-        func.count(Customer.id),
-        func.count(Customer.latitude),
-        func.count(Customer.longitude),
-    )
+        func.count(ServiceLocation.id),
+        func.count(ServiceLocation.latitude),
+        func.count(ServiceLocation.longitude),
+    ).where(ServiceLocation.status == LocationStatus.ACTIVE)
     if payload.exclude_customer_id:
-        customer_count_query = customer_count_query.where(
-            Customer.id != payload.exclude_customer_id
-        )
+        customer_count_query = customer_count_query.where(or_(
+            ServiceLocation.customer_id.is_(None),
+            ServiceLocation.customer_id != payload.exclude_customer_id,
+        ))
     total_customers, located_latitudes, located_longitudes = (
         await session.execute(customer_count_query)
     ).one()
@@ -182,13 +185,13 @@ async def preview_vehicle_routes(
     if not has_customer_candidates:
         if not total_customers:
             route_status["CUSTOMER"] = "NO_ELIGIBLE_EXISTING_CUSTOMER"
-            route_message["CUSTOMER"] = "No other existing Customer is available as a route origin."
+            route_message["CUSTOMER"] = "No active customer location is available as a route origin."
         elif not located_customers:
             route_status["CUSTOMER"] = "MISSING_COORDINATES"
-            route_message["CUSTOMER"] = "Existing customer records have no valid coordinates."
+            route_message["CUSTOMER"] = "Active customer locations have no valid coordinates."
         else:
             route_message["CUSTOMER"] = (
-                f"No eligible existing Customer with valid coordinates is within the "
+                f"No active customer location with valid coordinates is within the "
                 f"{payload.search_radius_km:g} km search radius."
             )
     for kind in ("WAREHOUSE", "CUSTOMER"):
@@ -356,7 +359,7 @@ async def preview_vehicle_routes(
             route_status[origin.kind] = "CALCULATED_UNVERIFIED"
         if origin.kind == "CUSTOMER" and is_primary_customer and not customer_ranked_by_matrix:
             route_message[origin.kind] = (
-                "Customer origins were ranked by individually calculated road routes "
+                "Existing customer locations were ranked by individually calculated road routes "
                 "because matrix ranking did not return a usable customer route."
             )
         if origin.selection_basis == "GEOGRAPHIC_FALLBACK" and is_primary_customer:
@@ -471,7 +474,7 @@ def _route_preview_cache_key(
         f"{threshold_meters}:{fingerprint}"
     )
     digest = hashlib.sha256(request_key.encode()).hexdigest()
-    return f"route-preview:v2:{digest}"
+    return f"route-preview:v3:{digest}"
 
 
 async def _get_route_preview_cache(key: str) -> RoutePreviewResponse | None:
