@@ -160,7 +160,8 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
     assert customer_route["distanceMeters"] == 1200
     assert body["nearestWarehouse"]["selectionBasis"] == "GEOGRAPHIC_FALLBACK"
     assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE", "CUSTOMER"}
-    assert {route["distanceMeters"] for route in body["routes"]} == {1200, 3100}
+    assert {route["distanceMeters"] for route in body["routes"]} == {1200, 1900, 3100}
+    assert sum(route["origin"]["kind"] == "CUSTOMER" for route in body["routes"]) == 2
     assert body["warehouseRouteStatus"] == "CALCULATED_UNVERIFIED"
     assert body["customerRouteStatus"] == "CALCULATED_UNVERIFIED"
     assert body["serviceabilityStatus"] == "AVAILABLE"

@@ -396,7 +396,25 @@ export function OperationsMap({
 
     const origins: { kind: RouteOriginKind; origin: NonNullable<RoutePreviewResult['nearestWarehouse']>; color: string; label: string }[] = []
     if (routePreview.nearestWarehouse) origins.push({ kind: 'WAREHOUSE', origin: routePreview.nearestWarehouse, color: '#2563EB', label: 'W' })
-    if (routePreview.nearestCustomer) origins.push({ kind: 'CUSTOMER', origin: routePreview.nearestCustomer, color: '#1a5fa8', label: 'C' })
+    const selectedCustomerOrigin = selectedPreviewRoute(
+      routePreview,
+      'CUSTOMER',
+      selectedRoutes.CUSTOMER,
+    )?.origin ?? routePreview.nearestCustomer
+    const customerOrigins = new Map(
+      routePreview.routes
+        .filter((route) => route.origin.kind === 'CUSTOMER')
+        .map((route) => [route.origin.id, route.origin]),
+    )
+    if (selectedCustomerOrigin) customerOrigins.set(selectedCustomerOrigin.id, selectedCustomerOrigin)
+    for (const origin of customerOrigins.values()) {
+      origins.push({
+        kind: 'CUSTOMER',
+        origin,
+        color: '#1a5fa8',
+        label: origin.id === selectedCustomerOrigin?.id ? 'C' : '',
+      })
+    }
     for (const item of origins) {
       const marker = new window.google!.maps.Marker({
         map,
@@ -415,45 +433,57 @@ export function OperationsMap({
 
     for (const kind of ['WAREHOUSE', 'CUSTOMER'] as const) {
       if (!routeVisibility[kind]) continue
-      const route = selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])
-      if (!route?.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
-      const decoded = decodePolyline(route.geometry)
-      if (decoded.length < 2) continue
-      const path = decoded.map(([lat, lng]) => ({ lat, lng }))
-      if (kind === 'CUSTOMER') {
-        path[0] = {
-          lat: route.origin.latitude,
-          lng: route.origin.longitude,
+      const selectedRoute = selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])
+      const candidates = kind === 'CUSTOMER'
+        ? routePreview.routes.filter((route) => route.origin.kind === 'CUSTOMER')
+        : selectedRoute ? [selectedRoute] : []
+      const drawOrder = kind === 'CUSTOMER'
+        ? [...candidates.filter((route) => route.id !== selectedRoute?.id), ...candidates.filter((route) => route.id === selectedRoute?.id)]
+        : candidates
+      for (const route of drawOrder) {
+        if (!route.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
+        const decoded = decodePolyline(route.geometry)
+        if (decoded.length < 2) continue
+        const path = decoded.map(([lat, lng]) => ({ lat, lng }))
+        if (kind === 'CUSTOMER') {
+          path[0] = { lat: route.origin.latitude, lng: route.origin.longitude }
+          path[path.length - 1] = {
+            lat: routePreview.destinationLatitude,
+            lng: routePreview.destinationLongitude,
+          }
         }
-        path[path.length - 1] = {
-          lat: routePreview.destinationLatitude,
-          lng: routePreview.destinationLongitude,
+        const isSelected = route.id === selectedRoute?.id
+        const color = kind === 'WAREHOUSE'
+          ? '#2563EB'
+          : isSelected
+            ? routePreview.serviceabilityStatus === 'AVAILABLE'
+              ? '#0f7b3d'
+              : routePreview.serviceabilityStatus === 'NOT_AVAILABLE' ? '#b4232b' : '#9a5b06'
+            : '#667085'
+        const selectedWeight = isSelected && route.id === highlightedRouteId
+          ? 9
+          : isSelected ? (kind === 'WAREHOUSE' ? 8 : 7) : 3
+        if (isSelected || kind === 'WAREHOUSE') {
+          routeLinesRef.current.push(new window.google!.maps.Polyline({
+            map,
+            path,
+            strokeColor: '#ffffff',
+            strokeWeight: selectedWeight + 4,
+            strokeOpacity: 0.92,
+            clickable: false,
+            zIndex: kind === 'WAREHOUSE' ? 20 : 30,
+          }))
         }
+        routeLinesRef.current.push(new window.google!.maps.Polyline({
+          map,
+          path,
+          strokeColor: color,
+          strokeWeight: selectedWeight,
+          strokeOpacity: isSelected || kind === 'WAREHOUSE' ? 1 : 0.6,
+          clickable: false,
+          zIndex: kind === 'WAREHOUSE' ? 22 : isSelected ? 31 : 25,
+        }))
       }
-      const color = kind === 'WAREHOUSE'
-        ? '#2563EB'
-        : routePreview.serviceabilityStatus === 'AVAILABLE'
-          ? '#0f7b3d'
-          : routePreview.serviceabilityStatus === 'NOT_AVAILABLE' ? '#b4232b' : '#9a5b06'
-      const selectedWeight = route.id === highlightedRouteId ? 9 : kind === 'WAREHOUSE' ? 8 : 6
-      routeLinesRef.current.push(new window.google!.maps.Polyline({
-        map,
-        path,
-        strokeColor: '#ffffff',
-        strokeWeight: selectedWeight + 4,
-        strokeOpacity: 0.92,
-        clickable: false,
-        zIndex: kind === 'WAREHOUSE' ? 20 : 30,
-      }))
-      routeLinesRef.current.push(new window.google!.maps.Polyline({
-        map,
-        path,
-        strokeColor: color,
-        strokeWeight: selectedWeight,
-        strokeOpacity: 1,
-        clickable: false,
-        zIndex: kind === 'WAREHOUSE' ? 22 : 31,
-      }))
     }
   }, [routePreview, selectedRoutes, routeVisibility, highlightedRouteId, mapReady])
 
@@ -468,11 +498,15 @@ export function OperationsMap({
     }
     for (const kind of ['WAREHOUSE', 'CUSTOMER'] as const) {
       if (!routeVisibility[kind]) continue
-      const route = selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])
-      if (!route?.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
-      for (const [lat, lng] of decodePolyline(route.geometry)) {
-        bounds.extend({ lat, lng })
-        hasPoint = true
+      const routes = kind === 'CUSTOMER'
+        ? routePreview.routes.filter((route) => route.origin.kind === 'CUSTOMER')
+        : [selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])].filter((route) => route != null)
+      for (const route of routes) {
+        if (!route.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
+        for (const [lat, lng] of decodePolyline(route.geometry)) {
+          bounds.extend({ lat, lng })
+          hasPoint = true
+        }
       }
     }
     if (hasPoint) map.fitBounds(bounds, 54)
@@ -490,19 +524,26 @@ export function OperationsMap({
     const kinds = onlyKind === 'ALL' ? ['WAREHOUSE', 'CUSTOMER'] as const : [onlyKind]
     for (const kind of kinds) {
       if (onlyKind === 'ALL' && !routeVisibility[kind]) continue
-      const route = selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])
-      if (!route?.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
-      for (const [lat, lng] of decodePolyline(route.geometry)) {
-        bounds.extend({ lat, lng })
-        hasPoint = true
+      const routes = kind === 'CUSTOMER'
+        ? routePreview.routes.filter((route) => route.origin.kind === 'CUSTOMER')
+        : [selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])].filter((route) => route != null)
+      for (const route of routes) {
+        if (!route.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
+        for (const [lat, lng] of decodePolyline(route.geometry)) {
+          bounds.extend({ lat, lng })
+          hasPoint = true
+        }
       }
     }
     if (hasPoint) map.fitBounds(bounds, 54)
   }
 
   const hasRouteGeometry = (kind: RouteOriginKind) => {
-    const route = routePreview ? selectedPreviewRoute(routePreview, kind, selectedRoutes[kind]) : null
-    return Boolean(route?.geometry && route.geometryFormat === 'encoded_polyline_5')
+    if (!routePreview) return false
+    const routes = kind === 'CUSTOMER'
+      ? routePreview.routes.filter((route) => route.origin.kind === 'CUSTOMER')
+      : [selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])].filter((route) => route != null)
+    return routes.some((route) => route.geometry && route.geometryFormat === 'encoded_polyline_5')
   }
 
   const serviceLocations = data?.serviceLocations.filter(

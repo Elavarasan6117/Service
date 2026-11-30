@@ -70,7 +70,7 @@ export function RoutePreviewPanel({
       <header className="route-preview__header">
         <div>
           <h3>Four-wheeler route comparison</h3>
-          <p>Both selected road routes are drawn independently on the map.</p>
+          <p>All customer candidate routes are shown; the nearest road-distance customer is selected by default.</p>
         </div>
         <div className="route-preview__settings">
           <label>
@@ -107,6 +107,7 @@ export function RoutePreviewPanel({
         <>
           {result.message && <p className="route-preview__empty">{result.message}</p>}
           <div className="route-preview__legend" aria-label="Route colours">
+            <span><i className="route-preview__swatch" style={{ background: '#667085' }} />Gray lines show other eligible customers</span>
             <span><i className="route-preview__swatch route-preview__swatch--warehouse" />Blue · Warehouse → New Customer</span>
             <span><i className="route-preview__swatch route-preview__swatch--customer" />Red · Existing Customer → New Customer</span>
           </div>
@@ -215,7 +216,8 @@ function RouteCard({
               {routes.map((route) => {
                 const tags = [route.id === shortest?.id ? 'Shortest' : '', route.id === fastest?.id ? 'Fastest' : ''].filter(Boolean)
                 const time = route.durationSeconds == null ? 'time unavailable' : `${Math.max(1, Math.round(route.durationSeconds / 60))} min`
-                return <option key={route.id} value={route.id}>{tags.join(' / ') || 'Alternative'} · {(route.distanceMeters / 1000).toFixed(2)} km · {time}</option>
+                const originName = kind === 'CUSTOMER' ? `${route.origin.name} · ` : ''
+                return <option key={route.id} value={route.id}>{originName}{tags.join(' / ') || 'Alternative'} · {(route.distanceMeters / 1000).toFixed(2)} km · {time}</option>
               })}
             </select>
           </label>

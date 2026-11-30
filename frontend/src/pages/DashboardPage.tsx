@@ -147,9 +147,23 @@ export function DashboardPage({
     setSelectedRoutes((current) => {
       const choose = (kind: RouteOriginKind) => {
         const routes = routePreview.routes.filter((route) => route.origin.kind === kind)
+        const nearestCustomerRoutes = kind === 'CUSTOMER' && routePreview.nearestCustomer
+          ? routes.filter((route) => route.origin.id === routePreview.nearestCustomer?.id)
+          : []
+        // A new destination can change which customer is nearest. Always make
+        // that origin the default for a fresh preview; manual route selection
+        // remains stable until the next preview arrives.
+        if (nearestCustomerRoutes.length > 0) {
+          let nearestRoute = nearestCustomerRoutes[0]
+          for (const route of nearestCustomerRoutes.slice(1)) {
+            if (route.distanceMeters < nearestRoute.distanceMeters) nearestRoute = route
+          }
+          return nearestRoute.id
+        }
         if (routes.some((route) => route.id === current[kind])) return current[kind]
-        let shortest = routes[0]
-        for (const route of routes.slice(1)) if (route.distanceMeters < shortest.distanceMeters) shortest = route
+        const choices = routes
+        let shortest = choices[0]
+        for (const route of choices.slice(1)) if (route.distanceMeters < shortest.distanceMeters) shortest = route
         return shortest?.id ?? null
       }
       return { WAREHOUSE: choose('WAREHOUSE'), CUSTOMER: choose('CUSTOMER') }
