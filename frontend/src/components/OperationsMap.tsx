@@ -415,17 +415,20 @@ export function OperationsMap({
 
     for (const kind of ['WAREHOUSE', 'CUSTOMER'] as const) {
       if (!routeVisibility[kind]) continue
-      const route = routePreview.routes.find((item) => item.id === selectedRoutes[kind])
+      const route = selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])
       if (!route?.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
       const decoded = decodePolyline(route.geometry)
       if (decoded.length < 2) continue
       const path = decoded.map(([lat, lng]) => ({ lat, lng }))
-      if (kind === 'CUSTOMER' && routePreview.nearestCustomer) {
+      if (kind === 'CUSTOMER') {
         path[0] = {
-          lat: routePreview.nearestCustomer.latitude,
-          lng: routePreview.nearestCustomer.longitude,
+          lat: route.origin.latitude,
+          lng: route.origin.longitude,
         }
-        if (draftPoint) path[path.length - 1] = { lat: draftPoint.latitude, lng: draftPoint.longitude }
+        path[path.length - 1] = {
+          lat: routePreview.destinationLatitude,
+          lng: routePreview.destinationLongitude,
+        }
       }
       const color = kind === 'WAREHOUSE'
         ? '#2563EB'
@@ -440,7 +443,7 @@ export function OperationsMap({
         strokeWeight: selectedWeight + 4,
         strokeOpacity: 0.92,
         clickable: false,
-        zIndex: kind === 'WAREHOUSE' ? 20 : 21,
+        zIndex: kind === 'WAREHOUSE' ? 20 : 30,
       }))
       routeLinesRef.current.push(new window.google!.maps.Polyline({
         map,
@@ -449,7 +452,7 @@ export function OperationsMap({
         strokeWeight: selectedWeight,
         strokeOpacity: 1,
         clickable: false,
-        zIndex: kind === 'WAREHOUSE' ? 22 : 23,
+        zIndex: kind === 'WAREHOUSE' ? 22 : 31,
       }))
     }
   }, [routePreview, selectedRoutes, routeVisibility, highlightedRouteId, mapReady])
@@ -465,7 +468,7 @@ export function OperationsMap({
     }
     for (const kind of ['WAREHOUSE', 'CUSTOMER'] as const) {
       if (!routeVisibility[kind]) continue
-      const route = routePreview.routes.find((item) => item.id === selectedRoutes[kind])
+      const route = selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])
       if (!route?.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
       for (const [lat, lng] of decodePolyline(route.geometry)) {
         bounds.extend({ lat, lng })
@@ -487,7 +490,7 @@ export function OperationsMap({
     const kinds = onlyKind === 'ALL' ? ['WAREHOUSE', 'CUSTOMER'] as const : [onlyKind]
     for (const kind of kinds) {
       if (onlyKind === 'ALL' && !routeVisibility[kind]) continue
-      const route = routePreview.routes.find((item) => item.id === selectedRoutes[kind])
+      const route = selectedPreviewRoute(routePreview, kind, selectedRoutes[kind])
       if (!route?.geometry || route.geometryFormat !== 'encoded_polyline_5') continue
       for (const [lat, lng] of decodePolyline(route.geometry)) {
         bounds.extend({ lat, lng })
@@ -498,7 +501,7 @@ export function OperationsMap({
   }
 
   const hasRouteGeometry = (kind: RouteOriginKind) => {
-    const route = routePreview?.routes.find((item) => item.id === selectedRoutes[kind])
+    const route = routePreview ? selectedPreviewRoute(routePreview, kind, selectedRoutes[kind]) : null
     return Boolean(route?.geometry && route.geometryFormat === 'encoded_polyline_5')
   }
 
@@ -552,4 +555,13 @@ export function OperationsMap({
       </div>
     </div>
   )
+}
+
+function selectedPreviewRoute(
+  preview: RoutePreviewResult,
+  kind: RouteOriginKind,
+  selectedId: string | null,
+) {
+  return preview.routes.find((route) => route.id === selectedId)
+    ?? preview.routes.find((route) => route.origin.kind === kind)
 }
