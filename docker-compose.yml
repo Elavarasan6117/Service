@@ -97,6 +97,10 @@ services:
     command: ["osrm-routed", "--algorithm", "mld", "--max-table-size", "500", "/data/southern-zone-latest.osrm"]
     volumes:
       - ./deploy/osrm-data:/data
+    # Published on loopback only, so a backend running directly on the host
+    # (run-backend.bat) can reach it as http://localhost:5000.
+    ports:
+      - "127.0.0.1:5000:5000"
     networks: [svcnet]
 
   prometheus:

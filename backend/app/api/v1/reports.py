@@ -17,6 +17,17 @@ from app.models.user import User
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
+# Spreadsheet applications execute a cell whose text starts with one of these
+# characters. Customer and location names are typed by staff, so an export must
+# not let a name such as =HYPERLINK(...) run when someone opens the CSV.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _neutralise_formula(value):
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
 
 async def _fetch_rows(
     session,
@@ -111,6 +122,10 @@ async def export_report(
     import pandas as pd
 
     rows = await _fetch_rows(session, date_from, date_to, result_filter, limit)
+    rows = [
+        {key: _neutralise_formula(value) for key, value in row.items()}
+        for row in rows
+    ]
     df = pd.DataFrame(rows)
     stamp = datetime.utcnow().strftime("%Y%m%d_%H%M")
     buffer = io.BytesIO()
