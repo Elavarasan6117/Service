@@ -226,7 +226,12 @@ async def _call_with_retry(
     # Permanent request/configuration failures should be returned immediately,
     # but they are not evidence that the upstream is unhealthy and must not
     # trip the circuit. Only transient failures count toward opening it.
-    if retryable:
+    #
+    # A quota or rate-limit response is different: it is not retried within
+    # this request, but it is a provider-wide signal. If it did not trip the
+    # circuit, every later preview and check would keep calling a provider that
+    # has already said "stop", and the fallback would never engage.
+    if retryable or isinstance(last_error, RoutingRateLimitError):
         await breaker.on_failure()
     else:
         await breaker.on_non_retryable_failure()
