@@ -348,12 +348,11 @@ async def preview_vehicle_routes(
             (row for row in road_ranked if row[0].kind == kind),
             key=lambda row: row[2],
         )
-        if matches and kind == "CUSTOMER":
-            # Keep the road-ranked shortlist for the map and comparison panel.
-            # The first row remains the nearest serviceability origin.
-            selected.extend(matches)
-            continue
         if matches:
+            # Rank the full shortlist by road distance, then request geometry
+            # only for the nearest origin of each type. The candidate limit
+            # still controls ranking accuracy; drawing every candidate would
+            # spend one extra geometry request per shortlist candidate.
             selected.append(matches[0])
             continue
     primary_customer_id = next(
@@ -541,7 +540,7 @@ def _route_preview_cache_key(
         f"{threshold_meters}:{fingerprint}"
     )
     digest = hashlib.sha256(request_key.encode()).hexdigest()
-    return f"route-preview:v5:{digest}"
+    return f"route-preview:v6:{digest}"
 
 
 async def _get_route_preview_cache(key: str) -> RoutePreviewResponse | None:
