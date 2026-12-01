@@ -345,12 +345,11 @@ export function DashboardPage({
                 onPreviewResult={setResult}
                 onDraftPoint={(point) => {
                   setRouteTargetCustomerId(null)
+                  setActiveCustomer(null)
+                  setPendingMove(false)
+                  setSelectedLocation(null)
                   setDraftPoint(point)
                   setFormPoint(point)
-                  if (point === null) {
-                    setActiveCustomer(null)
-                    setPendingMove(false)
-                  }
                 }}
                 formPoint={formPoint}
                 selectedLocation={selectedLocation}
