@@ -189,6 +189,10 @@ function RouteCard({
   const origin = selected?.origin ?? fallbackOrigin
   const routeStatus = selected?.availability ?? status
   const normalizedStatus = message ? status : routeStatus
+  const noEligibleOrigin = [
+    'NO_NEARBY_LOCATION', 'NO_ACTIVE_WAREHOUSE',
+    'NO_ELIGIBLE_EXISTING_CUSTOMER', 'MISSING_COORDINATES',
+  ].includes(status)
 
   return (
     <article className={`route-preview__route route-preview__route--${kind.toLowerCase()}`}>
@@ -202,7 +206,7 @@ function RouteCard({
         )}
       </header>
       <dl>
-        <dt>Starting location</dt><dd>{origin?.name ?? 'None found'}{origin?.address ? ` · ${origin.address}` : ''}{origin?.selectionBasis === 'GEOGRAPHIC_FALLBACK' ? ' · closest by map distance; road ranking unavailable' : ''}</dd>
+        <dt>Starting location</dt><dd>{origin?.name ?? (noEligibleOrigin ? 'None found' : 'Not verified')}{origin?.address ? ` · ${origin.address}` : ''}</dd>
         <dt>Destination</dt><dd>{destination.destinationAddress || `${destination.destinationLatitude.toFixed(6)}, ${destination.destinationLongitude.toFixed(6)}`}</dd>
         <dt>Road distance</dt><dd>{selected ? `${(selected.distanceMeters / 1000).toFixed(2)} km` : origin?.distanceMeters != null ? `${(origin.distanceMeters / 1000).toFixed(2)} km` : '—'}</dd>
         <dt>Estimated driving time</dt><dd>{selected?.durationSeconds != null ? `${Math.max(1, Math.round(selected.durationSeconds / 60))} min` : origin?.durationSeconds != null ? `${Math.max(1, Math.round(origin.durationSeconds / 60))} min` : '—'}</dd>

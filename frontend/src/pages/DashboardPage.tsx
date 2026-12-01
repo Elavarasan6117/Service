@@ -78,7 +78,7 @@ export function DashboardPage({
   const [routeLoading, setRouteLoading] = useState(false)
   const [routeError, setRouteError] = useState<string | null>(null)
   const [searchRadiusKm, setSearchRadiusKm] = useState(25)
-  const [candidateLimitPerType, setCandidateLimitPerType] = useState(12)
+  const [candidateLimitPerType, setCandidateLimitPerType] = useState(4)
   const [routeVisibility, setRouteVisibility] = useState({ WAREHOUSE: true, CUSTOMER: true })
   const [selectedRoutes, setSelectedRoutes] = useState<Record<RouteOriginKind, string | null>>({ WAREHOUSE: null, CUSTOMER: null })
   const [highlightedRouteId, setHighlightedRouteId] = useState<string | null>(null)

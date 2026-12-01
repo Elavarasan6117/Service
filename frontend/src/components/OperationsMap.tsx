@@ -395,7 +395,7 @@ export function OperationsMap({
     if (!map || !routePreview) return
 
     const origins: { kind: RouteOriginKind; origin: NonNullable<RoutePreviewResult['nearestWarehouse']>; color: string; label: string }[] = []
-    if (routePreview.nearestWarehouse) origins.push({ kind: 'WAREHOUSE', origin: routePreview.nearestWarehouse, color: '#2563EB', label: 'W' })
+    if (routePreview.nearestWarehouse) origins.push({ kind: 'WAREHOUSE', origin: routePreview.nearestWarehouse, color: '#4b2e83', label: 'W' })
     const selectedCustomerOrigin = selectedPreviewRoute(
       routePreview,
       'CUSTOMER',
@@ -445,12 +445,10 @@ export function OperationsMap({
         const decoded = decodePolyline(route.geometry)
         if (decoded.length < 2) continue
         const path = decoded.map(([lat, lng]) => ({ lat, lng }))
-        if (kind === 'CUSTOMER') {
-          path[0] = { lat: route.origin.latitude, lng: route.origin.longitude }
-          path[path.length - 1] = {
-            lat: routePreview.destinationLatitude,
-            lng: routePreview.destinationLongitude,
-          }
+        path[0] = { lat: route.origin.latitude, lng: route.origin.longitude }
+        path[path.length - 1] = {
+          lat: routePreview.destinationLatitude,
+          lng: routePreview.destinationLongitude,
         }
         const isSelected = route.id === selectedRoute?.id
         const color = kind === 'WAREHOUSE'

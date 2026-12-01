@@ -276,7 +276,7 @@ export const api = {
     longitude: number,
     excludeCustomerId?: string | null,
     searchRadiusKm = 25,
-    candidateLimitPerType = 12,
+    candidateLimitPerType = 4,
     destinationAddress?: string | null,
     signal?: AbortSignal,
   ) =>

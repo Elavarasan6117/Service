@@ -214,10 +214,6 @@ async def preview_vehicle_routes(
             if has_candidates:
                 route_status[kind] = "REAL_ROUTING_PROVIDER_REQUIRED"
                 route_message[kind] = message
-        fallback_by_kind = {
-            kind: next((row[0] for row in candidates if row[0].kind == kind), None)
-            for kind in ("WAREHOUSE", "CUSTOMER")
-        }
         return RoutePreviewResponse(
             destination_latitude=payload.latitude,
             destination_longitude=payload.longitude,
@@ -225,7 +221,7 @@ async def preview_vehicle_routes(
             serviceability_status="NEEDS_VERIFICATION",
             serviceability_threshold_meters=threshold_meters,
             serviceability_message=message,
-            nearest_warehouse=fallback_by_kind["WAREHOUSE"],
+            nearest_warehouse=None,
             nearest_customer=None,
             routes=[],
             warehouse_route_status=route_status["WAREHOUSE"],
@@ -262,94 +258,116 @@ async def preview_vehicle_routes(
                     "selection_basis": "ROAD_DISTANCE",
                 }), coordinate, leg.distance_meters, leg.duration_seconds))
 
-    # If the matrix did not provide a usable customer leg, calculate actual
-    # driving routes for the customer shortlist and rank those road distances.
-    # This handles providers where route calculation works but matrix ranking
-    # is unavailable, without falling back to straight-line proximity.
-    precomputed_customer_routes: dict[uuid.UUID, list[RouteDetail]] = {}
-    customer_ranked_by_matrix = any(
-        row[0].kind == "CUSTOMER" for row in road_ranked
-    )
-    customer_route_errors: list[ProviderError] = []
+    # If the matrix did not provide usable legs, calculate actual driving
+    # routes for each origin shortlist and rank by those road distances. This
+    # supports providers whose route endpoint works when matrix ranking does
+    # not, without choosing a nearest origin by straight-line distance.
+    precomputed_routes: dict[uuid.UUID, list[RouteDetail]] = {}
+    ranked_by_matrix = {
+        kind: any(row[0].kind == kind for row in road_ranked)
+        for kind in ("WAREHOUSE", "CUSTOMER")
+    }
+    route_errors: dict[str, list[ProviderError]] = {
+        "WAREHOUSE": [], "CUSTOMER": [],
+    }
     quota_limited = matrix_error is not None and matrix_error.code in (
         "PROVIDER_QUOTA_EXCEEDED",
         "ROUTING_RATE_LIMITED",
     )
-    if not customer_ranked_by_matrix and not quota_limited:
-        for origin, coordinate, _, _ in candidates:
-            if origin.kind != "CUSTOMER":
+    # Some providers support route geometry but not matrix ranking. Rank each
+    # origin type with actual route distances in that case; map distance is
+    # only used to bound the shortlist and never selects a "nearest" origin.
+    if not quota_limited:
+        for kind in ("WAREHOUSE", "CUSTOMER"):
+            if ranked_by_matrix[kind]:
                 continue
-            try:
-                alternatives = await provider.get_driving_routes(coordinate, destination)
-            except ProviderError as exc:
-                customer_route_errors.append(exc)
-                # A missing road for one origin is local to that origin, so
-                # continue checking candidates. Provider/configuration errors
-                # affect the remaining requests as well; stop instead of
-                # repeating a denied or unavailable Routes API request for
-                # every saved customer location.
-                if exc.code != "PROVIDER_NO_ROUTE":
-                    break
-                continue
-            if not alternatives:
-                continue
-            shortest = min(alternatives, key=lambda route: route.distance_meters)
-            road_origin = origin.model_copy(update={
-                "distance_meters": shortest.distance_meters,
-                "duration_seconds": shortest.duration_seconds,
-                "selection_basis": "ROAD_DISTANCE",
-            })
-            road_ranked.append((
-                road_origin, coordinate, shortest.distance_meters,
-                shortest.duration_seconds,
-            ))
-            precomputed_customer_routes[origin.id] = alternatives
+            for origin, coordinate, _, _ in candidates:
+                if origin.kind != kind:
+                    continue
+                try:
+                    alternatives = await provider.get_driving_routes(coordinate, destination)
+                except ProviderError as exc:
+                    route_errors[kind].append(exc)
+                    # No route is local to this pair; provider failures affect
+                    # every remaining candidate and should stop extra calls.
+                    if exc.code != "PROVIDER_NO_ROUTE":
+                        break
+                    continue
+                if not alternatives:
+                    continue
+                shortest = min(alternatives, key=lambda route: route.distance_meters)
+                road_origin = origin.model_copy(update={
+                    "distance_meters": shortest.distance_meters,
+                    "duration_seconds": shortest.duration_seconds,
+                    "selection_basis": "ROAD_DISTANCE",
+                })
+                road_ranked.append((
+                    road_origin, coordinate, shortest.distance_meters,
+                    shortest.duration_seconds,
+                ))
+                precomputed_routes[origin.id] = alternatives
 
     customer_ranking_complete = not any(
-        error.code != "PROVIDER_NO_ROUTE" for error in customer_route_errors
+        error.code != "PROVIDER_NO_ROUTE" for error in route_errors["CUSTOMER"]
     )
-
-    if not any(row[0].kind == "CUSTOMER" for row in road_ranked):
-        if customer_route_errors:
-            route_status["CUSTOMER"], route_message["CUSTOMER"] = (
-                _route_provider_failure(customer_route_errors[0])
+    warehouse_ranking_complete = not any(
+        error.code != "PROVIDER_NO_ROUTE" for error in route_errors["WAREHOUSE"]
+    )
+    for kind in ("WAREHOUSE", "CUSTOMER"):
+        if quota_limited and not ranked_by_matrix[kind] and any(
+            row[0].kind == kind for row in candidates
+        ):
+            if kind == "WAREHOUSE":
+                warehouse_ranking_complete = False
+            else:
+                customer_ranking_complete = False
+    for kind in ("WAREHOUSE", "CUSTOMER"):
+        if any(row[0].kind == kind for row in road_ranked):
+            continue
+        if route_errors[kind]:
+            route_status[kind], route_message[kind] = _route_provider_failure(
+                route_errors[kind][0]
             )
-        elif has_customer_candidates and not quota_limited:
-            route_status["CUSTOMER"] = "NO_DRIVING_ROUTE"
-            route_message["CUSTOMER"] = "No four-wheeler driving route is available."
+        elif any(row[0].kind == kind for row in candidates) and not quota_limited:
+            route_status[kind] = "NO_DRIVING_ROUTE"
+            route_message[kind] = "No four-wheeler driving route is available."
+    if not warehouse_ranking_complete and has_warehouse_candidates:
+        detail = route_message["WAREHOUSE"]
+        warning = "Nearest warehouse could not be verified because road ranking was incomplete."
+        route_message["WAREHOUSE"] = f"{detail} {warning}" if detail else warning
+    if not customer_ranking_complete and has_customer_candidates:
+        detail = route_message["CUSTOMER"]
+        warning = "Nearest existing customer could not be verified because road ranking was incomplete."
+        route_message["CUSTOMER"] = f"{detail} {warning}" if detail else warning
 
-    # Keep road-ranked origins when available. A geographic fallback remains
-    # useful for the warehouse comparison, but cannot identify the nearest
-    # customer or support a serviceability decision.
+    # Keep only origins whose actual road distances can be ranked. A map-near
+    # location is not enough to label a warehouse or customer as nearest.
     selected: list[tuple[PreviewOrigin, Coordinate, int, int | None]] = []
     for kind in ("WAREHOUSE", "CUSTOMER"):
         matches = sorted(
             (row for row in road_ranked if row[0].kind == kind),
             key=lambda row: row[2],
         )
+        if matches and kind == "CUSTOMER":
+            # Keep the road-ranked shortlist for the map and comparison panel.
+            # The first row remains the nearest serviceability origin.
+            selected.extend(matches)
+            continue
         if matches:
-            # The comparison is between the nearest road-ranked origin of
-            # each type. Generating geometry for every candidate multiplies
-            # paid routing requests without improving the selected route.
             selected.append(matches[0])
             continue
-        if kind == "CUSTOMER":
-            continue
-        fallback = next((row for row in candidates if row[0].kind == kind), None)
-        if fallback:
-            selected.append((fallback[0], fallback[1], -1, None))
     primary_customer_id = next(
         (origin.id for origin, _, _, _ in selected if origin.kind == "CUSTOMER"),
         None,
     )
-    for origin, coordinate, _, _ in selected:
+    for index, (origin, coordinate, _, _) in enumerate(selected):
         # A quota error from the matrix applies to the same provider's route
         # endpoint too. Do not spend more requests retrying each candidate;
         # return the explicit unverifiable result instead.
         if quota_limited:
             continue
         is_primary_customer = origin.kind != "CUSTOMER" or origin.id == primary_customer_id
-        alternatives = precomputed_customer_routes.get(origin.id)
+        alternatives = precomputed_routes.get(origin.id)
         if alternatives is None:
             try:
                 alternatives = await provider.get_driving_routes(coordinate, destination)
@@ -360,6 +378,11 @@ async def preview_vehicle_routes(
                         route_message[origin.kind] = "No four-wheeler driving route is available."
                     else:
                         route_status[origin.kind], route_message[origin.kind] = _route_provider_failure(exc)
+                elif origin.kind == "CUSTOMER" and exc.code != "PROVIDER_NO_ROUTE":
+                    _, message = _route_provider_failure(exc)
+                    route_message["CUSTOMER"] = (
+                        f"Some additional customer routes could not be loaded. {message}"
+                    )
                 if matrix_error and is_primary_customer and route_message[origin.kind]:
                     matrix_status, matrix_message = _route_provider_failure(matrix_error)
                     if matrix_status != route_status[origin.kind] or matrix_message != route_message[origin.kind]:
@@ -367,6 +390,26 @@ async def preview_vehicle_routes(
                             f"Road-distance ranking failed: {matrix_message} "
                             f"Route calculation failed: {route_message[origin.kind]}"
                         )
+                if exc.code != "PROVIDER_NO_ROUTE":
+                    # A provider-level failure applies to the remaining route
+                    # geometry requests too. Preserve routes already returned
+                    # and stop consuming quota on every other candidate.
+                    failure_status, failure_message = _route_provider_failure(exc)
+                    for pending_origin, _, _, _ in selected[index + 1:]:
+                        if pending_origin.kind == "CUSTOMER":
+                            nearest_route_ready = any(
+                                route.origin.kind == "CUSTOMER"
+                                and route.origin.id == primary_customer_id
+                                for route in routes
+                            )
+                            if nearest_route_ready:
+                                route_message["CUSTOMER"] = (
+                                    f"Some additional customer routes could not be loaded. {failure_message}"
+                                )
+                            else:
+                                route_status["CUSTOMER"] = failure_status
+                                route_message["CUSTOMER"] = failure_message
+                    break
                 continue
         if not alternatives:
             if is_primary_customer:
@@ -375,16 +418,15 @@ async def preview_vehicle_routes(
             continue
         if is_primary_customer:
             route_status[origin.kind] = "CALCULATED_UNVERIFIED"
-        if origin.kind == "CUSTOMER" and is_primary_customer and not customer_ranked_by_matrix:
-            route_message[origin.kind] = (
+        if is_primary_customer and not ranked_by_matrix["CUSTOMER"]:
+            route_message["CUSTOMER"] = (
                 "Existing customer locations were ranked by individually calculated road routes "
-                "because matrix ranking did not return a usable customer route."
+                "because matrix ranking did not return usable customer distances."
             )
-        if origin.selection_basis == "GEOGRAPHIC_FALLBACK" and is_primary_customer:
-            route_message[origin.kind] = (
-                "This route uses the closest eligible location by map distance because "
-                "Google road-distance ranking was unavailable. The displayed route "
-                "distance and duration are actual Routes API values."
+        if origin.kind == "WAREHOUSE" and not ranked_by_matrix["WAREHOUSE"]:
+            route_message["WAREHOUSE"] = (
+                "Warehouse origins were ranked by individually calculated road routes "
+                "because matrix ranking did not return usable warehouse distances."
             )
         for index, route in enumerate(alternatives):
             routes.append(PreviewRoute(
@@ -402,6 +444,13 @@ async def preview_vehicle_routes(
     nearest_customer = next(
         (row[0] for row in selected if row[0].kind == "CUSTOMER"), None
     )
+    if not customer_ranking_complete:
+        nearest_customer = None
+    nearest_warehouse = next(
+        (row[0] for row in selected if row[0].kind == "WAREHOUSE"), None
+    )
+    if not warehouse_ranking_complete:
+        nearest_warehouse = None
     shortest_customer_route = min(
         (
             route for route in routes
@@ -437,7 +486,7 @@ async def preview_vehicle_routes(
             "duration_seconds": serviceability_duration,
         })
     elif not customer_ranking_complete:
-        serviceability_message = (
+        serviceability_message = route_message["CUSTOMER"] or (
             "One or more customer road routes could not be checked, so the nearest "
             "customer and serviceability result could not be verified."
         )
@@ -453,7 +502,7 @@ async def preview_vehicle_routes(
         serviceability_duration_seconds=serviceability_duration,
         serviceability_threshold_meters=threshold_meters,
         serviceability_message=serviceability_message,
-        nearest_warehouse=next((row[0] for row in selected if row[0].kind == "WAREHOUSE"), None),
+        nearest_warehouse=nearest_warehouse,
         nearest_customer=nearest_customer,
         routes=routes,
         warehouse_route_status=route_status["WAREHOUSE"],
@@ -492,7 +541,7 @@ def _route_preview_cache_key(
         f"{threshold_meters}:{fingerprint}"
     )
     digest = hashlib.sha256(request_key.encode()).hexdigest()
-    return f"route-preview:v4:{digest}"
+    return f"route-preview:v5:{digest}"
 
 
 async def _get_route_preview_cache(key: str) -> RoutePreviewResponse | None:

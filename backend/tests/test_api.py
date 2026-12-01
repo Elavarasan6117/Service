@@ -167,20 +167,26 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
     assert customer_route["origin"]["id"] == str(road_nearest_customer.id)
     assert customer_route["distanceMeters"] == 1200
     assert all(route["origin"]["id"] != str(customer_record.id) for route in body["routes"])
-    assert body["nearestWarehouse"]["selectionBasis"] == "GEOGRAPHIC_FALLBACK"
+    assert body["nearestWarehouse"]["selectionBasis"] == "ROAD_DISTANCE"
     assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE", "CUSTOMER"}
-    assert {route["distanceMeters"] for route in body["routes"]} == {1200, 3100}
-    assert sum(route["origin"]["kind"] == "CUSTOMER" for route in body["routes"]) == 1
+    assert {route["distanceMeters"] for route in body["routes"]} == {1200, 1900, 3100}
+    customer_routes = [
+        route for route in body["routes"]
+        if route["origin"]["kind"] == "CUSTOMER"
+    ]
+    assert {route["origin"]["id"] for route in customer_routes} == {
+        str(nearby_customer.id), str(road_nearest_customer.id),
+    }
     assert body["warehouseRouteStatus"] == "CALCULATED_UNVERIFIED"
     assert body["customerRouteStatus"] == "CALCULATED_UNVERIFIED"
     assert body["serviceabilityStatus"] == "AVAILABLE"
     assert body["serviceabilityDistanceMeters"] == 1200
     assert body["serviceabilityThresholdMeters"] == 2000
     assert "individually calculated road routes" in body["customerRouteMessage"]
-    assert "road-distance ranking was unavailable" in body["warehouseRouteMessage"]
+    assert "individually calculated road routes" in body["warehouseRouteMessage"]
 
 
-async def test_route_preview_retains_starting_locations_on_google_403(
+async def test_route_preview_does_not_claim_nearest_origins_on_google_403(
     client, ops_user, warehouse, session, monkeypatch
 ):
     customer = ServiceLocation(
@@ -218,7 +224,7 @@ async def test_route_preview_retains_starting_locations_on_google_403(
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["nearestWarehouse"]["name"] == warehouse.warehouse_name
+    assert body["nearestWarehouse"] is None
     assert body["nearestCustomer"] is None
     assert body["routes"] == []
     assert body["warehouseRouteStatus"] == "ROUTING_API_KEY_INVALID"
@@ -412,16 +418,18 @@ async def test_route_preview_selects_road_nearest_eligible_origins_and_skips_unr
     assert body["serviceabilityThresholdMeters"] == 2000
     assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE", "CUSTOMER"}
     assert all(route["provider"] == "google_maps" for route in body["routes"])
-    assert sum(route["origin"]["kind"] == "CUSTOMER" for route in body["routes"]) == 1
+    assert sum(route["origin"]["kind"] == "CUSTOMER" for route in body["routes"]) == 2
     customer_pair = next(
         pair for pair in StubRoadProvider.route_pairs
         if pair[0].latitude == float(customers[0].latitude)
     )
     assert customer_pair[1].as_pair() == pytest.approx((13.08, 80.27))
-    assert all(
-        pair[0].latitude != float(customers[1].latitude)
-        for pair in StubRoadProvider.route_pairs
-    )
+    assert {
+        pair[0].latitude for pair in StubRoadProvider.route_pairs
+        if pair[0].latitude in {
+            float(customer.latitude) for customer in customers
+        }
+    } == {float(customers[0].latitude), float(customers[1].latitude)}
 
 
 async def test_route_preview_stops_extra_requests_after_quota_error(
