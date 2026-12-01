@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 
@@ -12,7 +13,9 @@ from app.models.service_location import ServiceLocation
 from app.models.warehouse import Warehouse
 from app.providers.base import RouteDetail, RouteLeg
 from app.core.errors import RoutingProviderError
+from app.api.v1 import map_dashboard
 from app.api.v1.map_dashboard import _route_provider_failure
+from app.schemas.misc import PreviewOrigin, PreviewRoute, RoutePreviewResponse
 from tests.conftest import auth_headers
 
 
@@ -463,6 +466,36 @@ async def test_route_preview_stops_extra_requests_after_quota_error(
     assert body["customerRouteStatus"] == "ROUTE_SERVICE_UNAVAILABLE"
     assert body["routes"] == []
     assert provider.route_calls == 0
+
+
+async def test_route_preview_success_cache_works_without_redis(monkeypatch):
+    origin = PreviewOrigin(
+        id=uuid4(), name="Nearest Warehouse", kind="WAREHOUSE",
+        latitude=13.08, longitude=80.27, distance_meters=1200,
+    )
+    route = PreviewRoute(
+        id=f"warehouse-{origin.id}-0", origin=origin, distance_meters=1200,
+        duration_seconds=300, geometry="_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+        geometry_format="encoded_polyline_5", provider="google_maps",
+    )
+    response = RoutePreviewResponse(
+        destination_latitude=13.07, destination_longitude=80.25,
+        serviceability_threshold_meters=5000, nearest_warehouse=origin,
+        nearest_customer=None, routes=[route],
+        warehouse_route_status="CALCULATED_UNVERIFIED",
+        customer_route_status="NO_ELIGIBLE_EXISTING_CUSTOMER",
+    )
+    key = f"test-route-preview:{uuid4()}"
+
+    def unavailable_redis():
+        raise ConnectionError("Redis is not configured")
+
+    monkeypatch.setattr(map_dashboard.route_cache, "get_redis", unavailable_redis)
+    await map_dashboard._store_route_preview_cache(key, response)
+    cached = await map_dashboard._get_route_preview_cache(key)
+
+    assert cached == response
+    assert cached is not response
 
 
 async def test_route_preview_marks_road_distance_over_threshold_not_available(

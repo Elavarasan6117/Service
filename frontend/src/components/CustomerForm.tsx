@@ -5,13 +5,11 @@ import { addressWithContext } from '../lib/address'
 import type {
   AddressSuggestion,
   CustomerCreateResponse,
-  ServiceabilityResult,
 } from '../types/api'
 
 interface Props {
   disabled?: boolean
   onCreated: (response: CustomerCreateResponse) => void
-  onPreviewResult: (result: ServiceabilityResult | null) => void
   onDraftPoint: (point: { latitude: number; longitude: number } | null) => void
   /**
    * The point the FORM is editing.
@@ -61,7 +59,6 @@ const SERVICE_TYPES = ['DAILY', 'ALTERNATE_DAY', 'WEEKLY', 'ON_DEMAND']
 export function CustomerForm({
   disabled,
   onCreated,
-  onPreviewResult,
   onDraftPoint,
   formPoint,
   selectedLocation,
@@ -132,7 +129,6 @@ export function CustomerForm({
       latitude: '',
       longitude: '',
     }))
-    onPreviewResult(null)
     onDraftPoint(null)
 
     window.clearTimeout(debounceRef.current)
@@ -173,7 +169,6 @@ export function CustomerForm({
       latitude: '',
       longitude: '',
     }))
-    onPreviewResult(null)
     onDraftPoint(null)
     setShowSuggestions(false)
     setSuggestions([])
@@ -222,18 +217,6 @@ export function CustomerForm({
           longitude: result.longitude.toFixed(6),
         }))
         onDraftPoint({ latitude: result.latitude, longitude: result.longitude })
-        try {
-          const preview = await api.previewServiceability({
-            latitude: result.latitude,
-            longitude: result.longitude,
-            serviceType: form.serviceType || undefined,
-          })
-          if (requestId !== geocodeRequestRef.current) return
-          onPreviewResult(preview)
-        } catch {
-          if (requestId !== geocodeRequestRef.current) return
-          onPreviewResult(null)
-        }
         if (result.needsVerification) {
           setNotice(
             'This address matched only approximately. Drag the marker to the exact ' +
@@ -253,7 +236,7 @@ export function CustomerForm({
         setGeocoding(false)
       }
     },
-    [form.area, form.city, form.pincode, form.serviceType, onDraftPoint, onPreviewResult],
+    [form.area, form.city, form.pincode, onDraftPoint],
   )
 
   const handleAddressBlur = () => {
@@ -306,16 +289,6 @@ export function CustomerForm({
             longitude: resolved.longitude.toFixed(6),
           }))
           onDraftPoint({ latitude, longitude })
-          try {
-            const preview = await api.previewServiceability({
-              latitude,
-              longitude,
-              serviceType: form.serviceType || undefined,
-            })
-            onPreviewResult(preview)
-          } catch {
-            onPreviewResult(null)
-          }
         } catch {
           // The backend keeps the customer for manual map verification.
         }

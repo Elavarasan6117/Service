@@ -38,23 +38,21 @@ services:
         value: --demo
       - key: ROUTING_PROVIDER
         value: google_maps
-      # Optional legacy POST /routes/preview API provider. The dashboard's
-      # Google Maps directions link does not depend on this setting.
+      # Dedicated road provider for dashboard route previews. If OSRM is not
+      # configured or is unavailable, previews fall back to ROUTING_PROVIDER.
       - key: ROUTE_PREVIEW_PROVIDER
         value: osrm
-      # Needed only when the legacy route-preview API is used with OSRM.
+      # Set this to a private, reachable OSRM service to keep route previews
+      # independent of Google Routes API quotas.
       - key: OSRM_BASE_URL
         sync: false
       - key: GEOCODING_PROVIDER
         value: google_maps
       - key: GOOGLE_MAPS_API_KEY
         sync: false
-      # No Redis is provisioned here -- every cache/rate-limit/live-event path
-      # in this codebase degrades to a no-op when Redis is unreachable (see
-      # app/services/cache.py, app/services/events.py), so pointing this at a
-      # nothing-listens-here address costs nothing but the live dashboard
-      # auto-refresh and route caching. Add a Render Key Value instance and
-      # point this at its connection string if you want those back.
+      # No Redis is provisioned here. Rate limiting and live events degrade
+      # to no-ops; route previews retain a short per-worker memory cache.
+      # Add Render Key Value for shared route caching and live dashboard events.
       - key: REDIS_URL
         value: redis://localhost:6379/0
       - key: POSTGRES_HOST

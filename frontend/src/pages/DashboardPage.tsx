@@ -319,7 +319,6 @@ export function DashboardPage({
         try {
           const location = await api.reverseGeocode(latitude, longitude)
           setSelectedLocation({ latitude, longitude, address: location.formattedAddress })
-          setResult(await api.previewServiceability({ latitude, longitude }))
         } catch (exception) {
           setError((exception as Error).message)
         }
@@ -342,8 +341,8 @@ export function DashboardPage({
               <CustomerForm
                 key={customerFormKey}
                 onCreated={handleCreated}
-                onPreviewResult={setResult}
                 onDraftPoint={(point) => {
+                  setResult(null)
                   setRouteTargetCustomerId(null)
                   setActiveCustomer(null)
                   setPendingMove(false)

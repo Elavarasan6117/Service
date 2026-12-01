@@ -6,7 +6,9 @@ import hashlib
 import json
 import math
 import re
+import time as time_module
 import uuid
+from collections import OrderedDict
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -51,6 +53,9 @@ from app.services import cache as route_cache
 
 router = APIRouter(tags=["map-and-dashboard"])
 logger = get_logger(__name__)
+
+_ROUTE_PREVIEW_MEMORY_CACHE: OrderedDict[str, tuple[float, str]] = OrderedDict()
+_ROUTE_PREVIEW_MEMORY_CACHE_LIMIT = 256
 
 IST = ZoneInfo(settings.TIMEZONE)
 
@@ -480,14 +485,19 @@ def _route_preview_cache_key(
         f"{threshold_meters}:{fingerprint}"
     )
     digest = hashlib.sha256(request_key.encode()).hexdigest()
-    return f"route-preview:v3:{digest}"
+    return f"route-preview:v4:{digest}"
 
 
 async def _get_route_preview_cache(key: str) -> RoutePreviewResponse | None:
+    cached = _get_route_preview_memory_cache(key)
+    if cached is not None:
+        return cached
     try:
         cached = await route_cache.get_redis().get(key)
         if cached:
-            return RoutePreviewResponse.model_validate_json(cached)
+            response = RoutePreviewResponse.model_validate_json(cached)
+            _put_route_preview_memory_cache(key, cached)
+            return response
     except Exception as exc:  # noqa: BLE001 - cache outages never break routing
         logger.warning("route_preview_cache_read_failed", error=type(exc).__name__)
     return None
@@ -499,6 +509,7 @@ async def _store_route_preview_cache(key: str, result: RoutePreviewResponse) -> 
     stable_statuses = {
         "CALCULATED_UNVERIFIED", "NO_NEARBY_LOCATION", "NO_DRIVING_ROUTE",
         "MISSING_COORDINATES", "ROUTE_GEOMETRY_UNAVAILABLE",
+        "NO_ELIGIBLE_EXISTING_CUSTOMER", "NO_ACTIVE_WAREHOUSE",
     }
     if not result.routes or any(
         route_status not in stable_statuses
@@ -506,10 +517,31 @@ async def _store_route_preview_cache(key: str, result: RoutePreviewResponse) -> 
     ):
         return
     ttl = max(1, min(settings.DEFAULT_ROUTE_CACHE_TTL_SECONDS, 300))
+    serialized = result.model_dump_json()
+    _put_route_preview_memory_cache(key, serialized, ttl)
     try:
-        await route_cache.get_redis().setex(key, ttl, result.model_dump_json())
+        await route_cache.get_redis().setex(key, ttl, serialized)
     except Exception as exc:  # noqa: BLE001 - cache outages never break routing
         logger.warning("route_preview_cache_write_failed", error=type(exc).__name__)
+
+
+def _get_route_preview_memory_cache(key: str) -> RoutePreviewResponse | None:
+    now = time_module.monotonic()
+    for cached_key, (expires_at, _) in list(_ROUTE_PREVIEW_MEMORY_CACHE.items()):
+        if expires_at <= now:
+            _ROUTE_PREVIEW_MEMORY_CACHE.pop(cached_key, None)
+    cached = _ROUTE_PREVIEW_MEMORY_CACHE.get(key)
+    if cached is None:
+        return None
+    _ROUTE_PREVIEW_MEMORY_CACHE.move_to_end(key)
+    return RoutePreviewResponse.model_validate_json(cached[1])
+
+
+def _put_route_preview_memory_cache(key: str, serialized: str, ttl: int = 300) -> None:
+    _ROUTE_PREVIEW_MEMORY_CACHE[key] = (time_module.monotonic() + ttl, serialized)
+    _ROUTE_PREVIEW_MEMORY_CACHE.move_to_end(key)
+    while len(_ROUTE_PREVIEW_MEMORY_CACHE) > _ROUTE_PREVIEW_MEMORY_CACHE_LIMIT:
+        _ROUTE_PREVIEW_MEMORY_CACHE.popitem(last=False)
 
 
 def _route_provider_failure(exc: ProviderError) -> tuple[str, str]:
