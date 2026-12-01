@@ -225,10 +225,13 @@ def test_route_preview_can_use_osrm_without_changing_google_serviceability_provi
 
     preview_provider = get_route_preview_provider()
     assert isinstance(preview_provider.inner, OsrmProvider)
+    assert preview_provider.fallback is not None
+    assert preview_provider.fallback.name == "google_maps"
     assert settings.ROUTING_PROVIDER == "google_maps"
-    assert registry._routing is None
+    assert registry._routing is preview_provider.fallback
 
     registry._route_preview = None
+    registry._routing = None
 
 
 def test_route_preview_uses_google_when_optional_osrm_endpoint_is_missing(monkeypatch):
@@ -248,6 +251,40 @@ def test_route_preview_uses_google_when_optional_osrm_endpoint_is_missing(monkey
     assert registry._route_preview is None
 
     registry._routing = None
+
+
+async def test_route_preview_falls_back_to_main_provider_for_road_geometry(monkeypatch):
+    from app.providers.base import Coordinate, RouteDetail
+    from app.core.errors import RoutingProviderError
+    from app.providers.resilience import ResilientRoutingProvider
+
+    class UnavailablePreviewRouter:
+        name = "osrm"
+
+        async def get_driving_routes(self, origin, destination):
+            raise RoutingProviderError("OSRM is temporarily unavailable")
+
+    class MainRouter:
+        name = "google_maps"
+
+        async def get_driving_routes(self, origin, destination):
+            return [RouteDetail(
+                distance_meters=2400,
+                duration_seconds=420,
+                geometry="_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+                geometry_format="encoded_polyline_5",
+                provider=self.name,
+            )]
+
+    monkeypatch.setattr("app.core.config.settings.PROVIDER_MAX_RETRIES", 1)
+    provider = ResilientRoutingProvider(
+        UnavailablePreviewRouter(), fallback=MainRouter()
+    )
+    routes = await provider.get_driving_routes(
+        Coordinate(13.08, 80.27), Coordinate(13.07, 80.25)
+    )
+    assert routes[0].provider == "google_maps"
+    assert routes[0].geometry
 
 
 async def test_google_serviceability_uses_routes_matrix_and_parses_road_distances(monkeypatch):

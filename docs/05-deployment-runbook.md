@@ -57,13 +57,13 @@ Edit `.env` and set, at minimum:
 | `GOOGLE_MAPS_API_KEY` | server-side key restricted to Routes API, Geocoding API and Places API used by the backend |
 | `VITE_GOOGLE_MAPS_API_KEY` | browser key restricted to the deployed hostname and Maps JavaScript API |
 | `ROUTING_PROVIDER` | `google_maps` for Google road distance and route geometry |
-| `ROUTE_PREVIEW_PROVIDER` / `OSRM_BASE_URL` | Optional dedicated provider for map route previews. Set `ROUTE_PREVIEW_PROVIDER=osrm` and `OSRM_BASE_URL` to a private reachable OSRM endpoint to use OSRM. Without an OSRM URL, previews use `ROUTING_PROVIDER`. |
+| `ROUTE_PREVIEW_PROVIDER` / `OSRM_BASE_URL` | Optional dedicated provider for map route previews. Set `ROUTE_PREVIEW_PROVIDER=osrm` and `OSRM_BASE_URL` to a private reachable OSRM endpoint to use OSRM. If OSRM is unavailable, previews retry with `ROUTING_PROVIDER`; without an OSRM URL they use `ROUTING_PROVIDER` directly. |
 | `BOOTSTRAP_ADMIN_PASSWORD` | a strong password, changed after first login |
 | `CORS_ORIGINS` / `TRUSTED_HOSTS` | the real hostname |
 
 The application **refuses to start** in production if `DEBUG` is on, docs are enabled, HTTPS is not forced, the secret key is short, the fake provider is selected, or the database password is a known default. That check is in `app/core/config.py`; if startup fails, read the message — it names every problem at once.
 
-The dashboard calls `POST /api/v1/routes/preview`. The backend ranks active, coordinate-valid Warehouses and other coordinate-valid service locations by road distance, then requests driving routes independently for each selected origin to obtain distance, duration and encoded road geometry. It uses the configured preview provider (OSRM when explicitly configured, otherwise the existing routing provider). Keep `GOOGLE_MAPS_API_KEY` on the backend only; use a separate HTTP-referrer-restricted key for `VITE_GOOGLE_MAPS_API_KEY`. A server key restricted to browser referrers will be rejected by Render.
+The dashboard calls `POST /api/v1/routes/preview`. The backend ranks active, coordinate-valid Warehouses and other coordinate-valid service locations by road distance, then requests driving routes independently for each selected origin to obtain distance, duration and encoded road geometry. It uses the configured preview provider (OSRM when configured, retrying with the existing routing provider if OSRM fails). Keep `GOOGLE_MAPS_API_KEY` on the backend only; use a separate HTTP-referrer-restricted key for `VITE_GOOGLE_MAPS_API_KEY`. A server key restricted to browser referrers will be rejected by Render.
 
 ### 1.4 TLS
 

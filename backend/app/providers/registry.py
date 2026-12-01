@@ -119,8 +119,17 @@ def get_route_preview_provider() -> ResilientRoutingProvider:
                 f"Unknown ROUTE_PREVIEW_PROVIDER '{key}'. "
                 f"Available: {', '.join(sorted(_ROUTING_FACTORIES))}."
             )
-        _route_preview = ResilientRoutingProvider(factory())
-        logger.info("route_preview_provider_selected", provider=key)
+        fallback = (
+            get_routing_provider()
+            if routing_key != "fake" and key != routing_key
+            else None
+        )
+        _route_preview = ResilientRoutingProvider(factory(), fallback=fallback)
+        logger.info(
+            "route_preview_provider_selected",
+            provider=key,
+            fallback=fallback.name if fallback else None,
+        )
     return _route_preview
 
 
@@ -146,7 +155,10 @@ def set_geocoding_provider(provider: Any) -> None:
 async def close_providers() -> None:
     global _routing, _route_preview, _geocoding
     if _route_preview is not None and _route_preview is not _routing:
-        await _route_preview.close()
+        if _routing is not None and _route_preview.fallback is _routing:
+            await _route_preview.inner.close()
+        else:
+            await _route_preview.close()
         _route_preview = None
     if _routing is not None:
         await _routing.close()
