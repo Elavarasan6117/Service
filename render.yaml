@@ -46,6 +46,10 @@ services:
       # independent of Google Routes API quotas.
       - key: OSRM_BASE_URL
         sync: false
+      # Optional hosted router for road ranking and route geometry. To use it,
+      # set ROUTE_PREVIEW_PROVIDER=mapbox and provide a Mapbox access token.
+      - key: MAPBOX_ACCESS_TOKEN
+        sync: false
       - key: GEOCODING_PROVIDER
         value: google_maps
       - key: GOOGLE_MAPS_API_KEY

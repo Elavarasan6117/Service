@@ -58,6 +58,7 @@ Edit `.env` and set, at minimum:
 | `VITE_GOOGLE_MAPS_API_KEY` | browser key restricted to the deployed hostname and Maps JavaScript API |
 | `ROUTING_PROVIDER` | `google_maps` for Google road distance and route geometry |
 | `ROUTE_PREVIEW_PROVIDER` / `OSRM_BASE_URL` | Optional dedicated provider for map route previews. Set `ROUTE_PREVIEW_PROVIDER=osrm` and `OSRM_BASE_URL` to a private reachable OSRM endpoint to use OSRM. If OSRM is unavailable, previews retry with `ROUTING_PROVIDER`; without an OSRM URL they use `ROUTING_PROVIDER` directly. |
+| `ROUTE_PREVIEW_PROVIDER=mapbox` / `MAPBOX_ACCESS_TOKEN` | Uses Mapbox's driving Matrix API to road-rank origins and Directions API to return line geometry. Add a server-side Mapbox access token to the backend environment. The Google provider remains independently configurable for serviceability and geocoding. |
 | `BOOTSTRAP_ADMIN_PASSWORD` | a strong password, changed after first login |
 | `CORS_ORIGINS` / `TRUSTED_HOSTS` | the real hostname |
 

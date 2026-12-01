@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     ROUTING_FALLBACK_PROVIDER: str = ""
 
     GOOGLE_MAPS_API_KEY: str = ""
+    # Mapbox road routing (ROUTING_PROVIDER=mapbox or ROUTE_PREVIEW_PROVIDER=mapbox).
+    MAPBOX_ACCESS_TOKEN: str = ""
     GOOGLE_MAPS_REGION: str = ""
     GOOGLE_MAPS_LANGUAGE: str = "en"
     GOOGLE_PLACES_COUNTRY_FILTER: str = ""

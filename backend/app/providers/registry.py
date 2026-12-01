@@ -13,6 +13,7 @@ from app.core.errors import ConfigurationError
 from app.core.logging import get_logger
 from app.providers.fake import FakeGeocodingProvider, FakeRoutingProvider
 from app.providers.google import GoogleMapsProvider
+from app.providers.mapbox import MapboxProvider
 from app.providers.osrm import OsrmProvider
 from app.providers.nominatim import NominatimProvider
 from app.providers.photon import PhotonProvider
@@ -26,6 +27,7 @@ logger = get_logger(__name__)
 _ROUTING_FACTORIES: dict[str, Any] = {
     "google_maps": GoogleMapsProvider,
     "osrm": OsrmProvider,
+    "mapbox": MapboxProvider,
     "fake": FakeRoutingProvider,
 }
 
