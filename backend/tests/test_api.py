@@ -166,8 +166,8 @@ async def test_route_preview_keeps_origins_and_routes_independent_when_matrix_is
     assert all(route["origin"]["id"] != str(customer_record.id) for route in body["routes"])
     assert body["nearestWarehouse"]["selectionBasis"] == "GEOGRAPHIC_FALLBACK"
     assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE", "CUSTOMER"}
-    assert {route["distanceMeters"] for route in body["routes"]} == {1200, 1900, 3100}
-    assert sum(route["origin"]["kind"] == "CUSTOMER" for route in body["routes"]) == 2
+    assert {route["distanceMeters"] for route in body["routes"]} == {1200, 3100}
+    assert sum(route["origin"]["kind"] == "CUSTOMER" for route in body["routes"]) == 1
     assert body["warehouseRouteStatus"] == "CALCULATED_UNVERIFIED"
     assert body["customerRouteStatus"] == "CALCULATED_UNVERIFIED"
     assert body["serviceabilityStatus"] == "AVAILABLE"
@@ -409,11 +409,60 @@ async def test_route_preview_selects_road_nearest_eligible_origins_and_skips_unr
     assert body["serviceabilityThresholdMeters"] == 2000
     assert {route["origin"]["kind"] for route in body["routes"]} == {"WAREHOUSE", "CUSTOMER"}
     assert all(route["provider"] == "google_maps" for route in body["routes"])
+    assert sum(route["origin"]["kind"] == "CUSTOMER" for route in body["routes"]) == 1
     customer_pair = next(
         pair for pair in StubRoadProvider.route_pairs
         if pair[0].latitude == float(customers[0].latitude)
     )
     assert customer_pair[1].as_pair() == pytest.approx((13.08, 80.27))
+    assert all(
+        pair[0].latitude != float(customers[1].latitude)
+        for pair in StubRoadProvider.route_pairs
+    )
+
+
+async def test_route_preview_stops_extra_requests_after_quota_error(
+    client, ops_user, warehouse, session, monkeypatch
+):
+    customer = ServiceLocation(
+        service_code="SRV-ROUTE-QUOTA", location_name="Nearby customer origin",
+        address="Test Road, Chennai", city="Chennai",
+        latitude=Decimal("13.0795000"), longitude=Decimal("80.2680000"),
+    )
+    session.add(customer)
+    await session.commit()
+
+    class QuotaLimitedProvider:
+        name = "google_maps"
+        route_calls = 0
+
+        async def get_driving_distances(self, origins, destination):
+            raise RoutingProviderError(
+                "Google Routes API quota or rate limit was reached.",
+                code="PROVIDER_QUOTA_EXCEEDED",
+            )
+
+        async def get_driving_routes(self, origin, destination):
+            self.route_calls += 1
+            raise AssertionError("Route geometry calls must stop after matrix quota exhaustion")
+
+    provider = QuotaLimitedProvider()
+    monkeypatch.setattr(
+        "app.api.v1.map_dashboard.get_route_preview_provider",
+        lambda: provider,
+    )
+    response = await client.post(
+        "/api/v1/routes/preview",
+        headers=auth_headers(ops_user),
+        json={"latitude": 13.08, "longitude": 80.27},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["serviceabilityStatus"] == "NEEDS_VERIFICATION"
+    assert body["warehouseRouteStatus"] == "ROUTE_SERVICE_UNAVAILABLE"
+    assert body["customerRouteStatus"] == "ROUTE_SERVICE_UNAVAILABLE"
+    assert body["routes"] == []
+    assert provider.route_calls == 0
 
 
 async def test_route_preview_marks_road_distance_over_threshold_not_available(

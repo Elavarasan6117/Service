@@ -63,7 +63,7 @@ Edit `.env` and set, at minimum:
 
 The application **refuses to start** in production if `DEBUG` is on, docs are enabled, HTTPS is not forced, the secret key is short, the fake provider is selected, or the database password is a known default. That check is in `app/core/config.py`; if startup fails, read the message — it names every problem at once.
 
-The dashboard calls `POST /api/v1/routes/preview`. The backend ranks active, coordinate-valid Warehouses and other coordinate-valid service locations by road distance, then requests driving routes independently for each selected origin to obtain distance, duration and encoded road geometry. It uses the configured preview provider (OSRM when configured, retrying with the existing routing provider if OSRM fails). Keep `GOOGLE_MAPS_API_KEY` on the backend only; use a separate HTTP-referrer-restricted key for `VITE_GOOGLE_MAPS_API_KEY`. A server key restricted to browser referrers will be rejected by Render.
+The dashboard calls `POST /api/v1/routes/preview`. The backend ranks active, coordinate-valid Warehouses and service locations by road distance, then requests geometry only for the nearest origin of each type. This keeps route lines focused on the selected comparison and reduces paid provider calls. If a road-distance matrix hits a quota limit, the backend stops further route calls for that selection and reports verification unavailable. The configured preview provider uses OSRM when configured and retries with the existing routing provider if OSRM fails. Keep `GOOGLE_MAPS_API_KEY` on the backend only; use a separate HTTP-referrer-restricted key for `VITE_GOOGLE_MAPS_API_KEY`. A server key restricted to browser referrers will be rejected by Render.
 
 ### 1.4 TLS
 

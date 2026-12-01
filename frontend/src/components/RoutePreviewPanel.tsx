@@ -70,7 +70,7 @@ export function RoutePreviewPanel({
       <header className="route-preview__header">
         <div>
           <h3>Four-wheeler route comparison</h3>
-          <p>All active customer-location routes are shown; the nearest by road distance is selected by default.</p>
+          <p>The nearest warehouse and existing service location are selected by actual road distance.</p>
         </div>
         <div className="route-preview__settings">
           <label>
@@ -107,8 +107,7 @@ export function RoutePreviewPanel({
         <>
           {result.message && <p className="route-preview__empty">{result.message}</p>}
           <div className="route-preview__legend" aria-label="Route colours">
-            <span><i className="route-preview__swatch" style={{ background: '#667085' }} />Gray lines show other active customer locations</span>
-            <span><i className="route-preview__swatch route-preview__swatch--warehouse" />Blue · Warehouse → New Customer</span>
+            <span><i className="route-preview__swatch route-preview__swatch--warehouse" />Blue · Nearest warehouse → New Customer</span>
             <span><i className="route-preview__swatch" style={{ background: result.serviceabilityStatus === 'AVAILABLE' ? '#0f7b3d' : result.serviceabilityStatus === 'NOT_AVAILABLE' ? '#b4232b' : '#9a5b06' }} />Selected customer serviceability route</span>
           </div>
           <div className="route-preview__routes">

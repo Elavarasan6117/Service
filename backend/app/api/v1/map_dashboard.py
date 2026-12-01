@@ -266,7 +266,11 @@ async def preview_vehicle_routes(
         row[0].kind == "CUSTOMER" for row in road_ranked
     )
     customer_route_errors: list[ProviderError] = []
-    if not customer_ranked_by_matrix:
+    quota_limited = matrix_error is not None and matrix_error.code in (
+        "PROVIDER_QUOTA_EXCEEDED",
+        "ROUTING_RATE_LIMITED",
+    )
+    if not customer_ranked_by_matrix and not quota_limited:
         for origin, coordinate, _, _ in candidates:
             if origin.kind != "CUSTOMER":
                 continue
@@ -298,7 +302,7 @@ async def preview_vehicle_routes(
             route_status["CUSTOMER"], route_message["CUSTOMER"] = (
                 _route_provider_failure(customer_route_errors[0])
             )
-        elif has_customer_candidates:
+        elif has_customer_candidates and not quota_limited:
             route_status["CUSTOMER"] = "NO_DRIVING_ROUTE"
             route_message["CUSTOMER"] = "No four-wheeler driving route is available."
 
@@ -311,13 +315,10 @@ async def preview_vehicle_routes(
             (row for row in road_ranked if row[0].kind == kind),
             key=lambda row: row[2],
         )
-        if matches and kind == "CUSTOMER":
-            # Return every road-ranked customer candidate so the operator can
-            # inspect or select another route. The first row remains the
-            # nearest customer used for the serviceability decision.
-            selected.extend(matches)
-            continue
         if matches:
+            # The comparison is between the nearest road-ranked origin of
+            # each type. Generating geometry for every candidate multiplies
+            # paid routing requests without improving the selected route.
             selected.append(matches[0])
             continue
         if kind == "CUSTOMER":
@@ -330,6 +331,11 @@ async def preview_vehicle_routes(
         None,
     )
     for origin, coordinate, _, _ in selected:
+        # A quota error from the matrix applies to the same provider's route
+        # endpoint too. Do not spend more requests retrying each candidate;
+        # return the explicit unverifiable result instead.
+        if quota_limited:
+            continue
         is_primary_customer = origin.kind != "CUSTOMER" or origin.id == primary_customer_id
         alternatives = precomputed_customer_routes.get(origin.id)
         if alternatives is None:
