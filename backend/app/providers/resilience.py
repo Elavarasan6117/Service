@@ -151,7 +151,10 @@ async def _call_with_retry(
         except RoutingRateLimitError as exc:
             last_error = exc
             outcome = "rate_limited"
-            retryable = True
+            # A rate-limit/quota response is an explicit instruction from the
+            # provider to stop sending requests. Retrying here multiplies the
+            # load for every map drag and delays the honest verification error.
+            retryable = False
         except httpx.TimeoutException:
             last_error = RoutingTimeoutError()
             outcome = "timeout"

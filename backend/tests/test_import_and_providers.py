@@ -427,7 +427,7 @@ async def test_google_adapter_raises_on_misaligned_response(monkeypatch):
 
 
 async def test_google_quota_exhaustion_is_a_rate_limit_error(monkeypatch):
-    """Quota exhaustion must surface as a retryable provider error.
+    """Quota exhaustion must surface distinctly and must not trigger retries.
 
     It must never reach the engine as anything that could look like a distance.
     """
@@ -587,6 +587,36 @@ async def test_routes_api_timeout_is_retried(monkeypatch):
     with pytest.raises(RoutingTimeoutError):
         await provider.get_driving_routes(Coordinate(13.08, 80.27), Coordinate(13.09, 80.28))
     assert calls["count"] == 2
+    await client.aclose()
+
+
+async def test_routes_api_rate_limit_is_not_retried(monkeypatch):
+    import httpx
+
+    from app.core.errors import RoutingRateLimitError
+    from app.providers.google import GoogleMapsProvider
+    from app.providers.resilience import ResilientRoutingProvider
+
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        return httpx.Response(429, json={"error": {
+            "code": 429,
+            "status": "RESOURCE_EXHAUSTED",
+            "message": "Quota exceeded.",
+        }})
+
+    monkeypatch.setattr("app.core.config.settings.PROVIDER_MAX_RETRIES", 3)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = ResilientRoutingProvider(
+        GoogleMapsProvider(api_key="test-key", client=client)
+    )
+    with pytest.raises(RoutingRateLimitError):
+        await provider.get_driving_routes(
+            Coordinate(13.08, 80.27), Coordinate(13.09, 80.28)
+        )
+    assert calls["count"] == 1
     await client.aclose()
 
 

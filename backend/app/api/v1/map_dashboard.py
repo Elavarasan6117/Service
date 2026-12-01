@@ -283,6 +283,13 @@ async def preview_vehicle_routes(
                 alternatives = await provider.get_driving_routes(coordinate, destination)
             except ProviderError as exc:
                 customer_route_errors.append(exc)
+                # A missing road for one origin is local to that origin, so
+                # continue checking candidates. Provider/configuration errors
+                # affect the remaining requests as well; stop instead of
+                # repeating a denied or unavailable Routes API request for
+                # every saved customer location.
+                if exc.code != "PROVIDER_NO_ROUTE":
+                    break
                 continue
             if not alternatives:
                 continue
