@@ -312,13 +312,14 @@ export interface ApiErrorBody {
 
 // --- Customer Route Planner ---------------------------------------------
 
-export type RouteEndpointKind = 'CUSTOMER' | 'WAREHOUSE' | 'MAP_POINT' | 'ADDRESS'
+export type RouteEndpointKind = 'CUSTOMER' | 'WAREHOUSE' | 'SERVICE_LOCATION' | 'MAP_POINT' | 'ADDRESS'
 export type PlannedRouteStatus = 'ENABLED' | 'DISABLED'
 
 export interface RouteEndpointDraft {
   kind: RouteEndpointKind
   customerId?: string | null
   warehouseId?: string | null
+  serviceLocationId?: string | null
   label?: string | null
   latitude?: number | null
   longitude?: number | null
@@ -349,6 +350,7 @@ export interface PlannedRouteEndpoint {
   kind: RouteEndpointKind
   customerId: string | null
   warehouseId: string | null
+  serviceLocationId: string | null
   label: string
   latitude: number
   longitude: number

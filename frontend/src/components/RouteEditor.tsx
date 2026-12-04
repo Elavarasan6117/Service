@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type {
   AddressSuggestion,
+  ServiceLocation,
   Customer,
   PlannedRoute,
   PlannedRouteEndpoint,
@@ -25,6 +26,7 @@ interface EndpointState {
   manual: boolean
   customerId: string | null
   warehouseId: string | null
+  serviceLocationId: string | null
   label: string
   latitude: number | null
   longitude: number | null
@@ -54,6 +56,7 @@ const EMPTY_ENDPOINT: EndpointState = {
   manual: false,
   customerId: null,
   warehouseId: null,
+  serviceLocationId: null,
   label: '',
   latitude: null,
   longitude: null,
@@ -65,6 +68,7 @@ function endpointFromRoute(endpoint: PlannedRouteEndpoint): EndpointState {
     manual: endpoint.kind === 'ADDRESS',
     customerId: endpoint.customerId,
     warehouseId: endpoint.warehouseId,
+    serviceLocationId: endpoint.serviceLocationId,
     label: endpoint.label,
     latitude: endpoint.latitude,
     longitude: endpoint.longitude,
@@ -93,6 +97,7 @@ function stateFromRoute(route: PlannedRoute): EditorState {
 function endpointDraft(endpoint: EndpointState): RouteEndpointDraft {
   if (endpoint.kind === 'CUSTOMER') return { kind: 'CUSTOMER', customerId: endpoint.customerId }
   if (endpoint.kind === 'WAREHOUSE') return { kind: 'WAREHOUSE', warehouseId: endpoint.warehouseId }
+  if (endpoint.kind === 'SERVICE_LOCATION') return { kind: 'SERVICE_LOCATION', serviceLocationId: endpoint.serviceLocationId }
   return {
     kind: endpoint.kind,
     label: endpoint.label,
@@ -127,6 +132,7 @@ function labelOfRef(state: EditorState, ref: string): string {
 function endpointReady(endpoint: EndpointState): boolean {
   if (endpoint.kind === 'CUSTOMER') return Boolean(endpoint.customerId)
   if (endpoint.kind === 'WAREHOUSE') return Boolean(endpoint.warehouseId)
+  if (endpoint.kind === 'SERVICE_LOCATION') return Boolean(endpoint.serviceLocationId)
   return endpoint.latitude !== null && endpoint.longitude !== null && endpoint.label.trim() !== ''
 }
 
@@ -345,6 +351,7 @@ function ManualAddress({ value, onChange }: { value: EndpointState; onChange: (n
       manual: true,
       customerId: null,
       warehouseId: null,
+      serviceLocationId: null,
       label: label.trim(),
       latitude: valid ? latitude : null,
       longitude: valid ? longitude : null,
@@ -427,11 +434,56 @@ function ManualAddress({ value, onChange }: { value: EndpointState; onChange: (n
   )
 }
 
+function ServiceLocationList({
+  locations,
+  onSelect,
+}: {
+  locations: ServiceLocation[]
+  onSelect: (location: ServiceLocation) => void
+}) {
+  const [filter, setFilter] = useState('')
+  const term = filter.trim().toLowerCase()
+  const shown = term
+    ? locations.filter((l) => `${l.locationName} ${l.serviceCode} ${l.address ?? ''}`.toLowerCase().includes(term))
+    : locations
+  return (
+    <div className="route-search">
+      <input
+        className="input"
+        type="search"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+        placeholder="Filter service locations by name, code or address"
+        aria-label="Filter service locations"
+      />
+      <div className="subtle">
+        {locations.length === 0
+          ? 'No active service locations with map coordinates were found.'
+          : `${locations.length} active service location${locations.length === 1 ? '' : 's'}${term ? ` · ${shown.length} match` : ''}`}
+      </div>
+      {shown.length > 0 && (
+        <ul className="route-search__results" role="listbox">
+          {shown.map((location) => (
+            <li key={location.id}>
+              <button type="button" className="route-search__option" onClick={() => onSelect(location)}>
+                <strong>{location.locationName}</strong>
+                <span className="subtle"> {location.serviceCode}</span>
+                <div className="subtle">{location.address ?? location.area ?? ''}</div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function EndpointPicker({
   title,
   value,
   onChange,
   warehouses,
+  serviceLocations,
   mapPickActive,
   onToggleMapPick,
 }: {
@@ -439,6 +491,7 @@ function EndpointPicker({
   value: EndpointState
   onChange: (next: EndpointState) => void
   warehouses: Warehouse[]
+  serviceLocations: ServiceLocation[]
   mapPickActive: boolean
   onToggleMapPick: () => void
 }) {
@@ -460,6 +513,7 @@ function EndpointPicker({
         >
           <option value="CUSTOMER">Existing customer</option>
           <option value="WAREHOUSE">Warehouse</option>
+          <option value="SERVICE_LOCATION">Existing service location</option>
           <option value="MAP_POINT">Map point</option>
           <option value="MANUAL">Type address manually</option>
           <option value="ADDRESS">Search address (Google)</option>
@@ -476,6 +530,7 @@ function EndpointPicker({
               manual: false,
               customerId: customer.id,
               warehouseId: null,
+              serviceLocationId: null,
               label: customer.customerName,
               latitude: customer.latitude,
               longitude: customer.longitude,
@@ -496,6 +551,7 @@ function EndpointPicker({
               manual: false,
               customerId: null,
               warehouseId: warehouse.id,
+              serviceLocationId: null,
               label: warehouse.warehouseName,
               latitude: warehouse.latitude,
               longitude: warehouse.longitude,
@@ -514,6 +570,24 @@ function EndpointPicker({
         </select>
       )}
 
+      {value.kind === 'SERVICE_LOCATION' && (
+        <ServiceLocationList
+          locations={serviceLocations}
+          onSelect={(location) =>
+            onChange({
+              kind: 'SERVICE_LOCATION',
+              manual: false,
+              customerId: null,
+              warehouseId: null,
+              serviceLocationId: location.id,
+              label: location.locationName,
+              latitude: location.latitude,
+              longitude: location.longitude,
+            })
+          }
+        />
+      )}
+
       {value.kind === 'MAP_POINT' && (
         <button type="button" className={`btn btn--sm ${mapPickActive ? 'btn--danger' : 'btn--secondary'}`} onClick={onToggleMapPick}>
           {mapPickActive ? 'Stop picking on map' : 'Pick on map'}
@@ -524,7 +598,7 @@ function EndpointPicker({
       {value.kind === 'ADDRESS' && !value.manual && (
         <AddressSearch
           onSelect={(label, latitude, longitude) =>
-            onChange({ kind: 'ADDRESS', manual: false, customerId: null, warehouseId: null, label, latitude, longitude })
+            onChange({ kind: 'ADDRESS', manual: false, customerId: null, warehouseId: null, serviceLocationId: null, label, latitude, longitude })
           }
         />
       )}
@@ -602,6 +676,33 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
       active = false
     }
   }, [])
+
+  const [serviceLocations, setServiceLocations] = useState<ServiceLocation[]>([])
+  useEffect(() => {
+    let active = true
+    api
+      .listServiceLocations({ status: 'ACTIVE', page_size: 1000 })
+      .then((page) => {
+        if (!active) return
+        setServiceLocations(page.items.filter((l) => l.latitude !== null && l.longitude !== null))
+      })
+      .catch((exception: Error) => active && setError(`Could not load service locations: ${exception.message}`))
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const contextPoints = [
+    ...warehouses
+      .filter((w) => w.status === 'ACTIVE')
+      .map((w) => ({ latitude: w.latitude, longitude: w.longitude, label: w.warehouseName, kind: 'warehouse' as const })),
+    ...serviceLocations.map((l) => ({
+      latitude: l.latitude as number,
+      longitude: l.longitude as number,
+      label: l.locationName,
+      kind: 'service' as const,
+    })),
+  ]
 
   const draft = useMemo(() => buildDraft(state), [state])
   const draftKey = JSON.stringify(draft)
@@ -687,6 +788,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
         manual: false,
         customerId: null,
         warehouseId: null,
+        serviceLocationId: null,
         label: `Map point ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
         latitude,
         longitude,
@@ -811,6 +913,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
             value={state.start}
             onChange={(start) => update({ start })}
             warehouses={warehouses}
+            serviceLocations={serviceLocations}
             mapPickActive={clickMode === 'start'}
             onToggleMapPick={() => togglePick('start')}
           />
@@ -819,6 +922,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
             value={state.end}
             onChange={(end) => update({ end })}
             warehouses={warehouses}
+            serviceLocations={serviceLocations}
             mapPickActive={clickMode === 'end'}
             onToggleMapPick={() => togglePick('end')}
           />
@@ -953,6 +1057,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
           <RoutePlannerMap
             routes={enabledRoutes.filter((r) => r.id !== route?.id)}
             highlightedRouteId={null}
+            contextPoints={contextPoints}
             editing={preview}
             draftPoints={preview ? [] : draftPoints}
             waypoints={state.waypoints}

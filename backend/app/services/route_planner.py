@@ -34,7 +34,7 @@ from typing import Any
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import EntityStatus
+from app.core.enums import EntityStatus, LocationStatus
 from app.core.errors import AppError, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.models.customer import Customer
@@ -46,6 +46,7 @@ from app.models.route_planner import (
     PlannedRouteStop,
 )
 from app.models.user import User
+from app.models.service_location import ServiceLocation
 from app.models.warehouse import Warehouse
 from app.providers.base import Coordinate
 from app.providers.openrouteservice import OpenRouteServiceClient, get_openrouteservice
@@ -87,6 +88,7 @@ class EndpointSpec:
     kind: str
     customer_id: uuid.UUID | None
     warehouse_id: uuid.UUID | None
+    service_location_id: uuid.UUID | None
     label: str | None
     latitude: float | None
     longitude: float | None
@@ -122,6 +124,7 @@ class _Point:
     address: str | None = None
     kind: str | None = None
     warehouse_id: uuid.UUID | None = None
+    service_location_id: uuid.UUID | None = None
 
 
 @dataclass(slots=True)
@@ -329,6 +332,21 @@ class RoutePlannerService:
                 kind="WAREHOUSE",
                 warehouse_id=warehouse.id,
             )
+        if spec.kind == "SERVICE_LOCATION":
+            location = await self.session.get(ServiceLocation, spec.service_location_id)
+            if location is None or location.status != LocationStatus.ACTIVE:
+                raise ValidationError("The selected service location is not active.")
+            if location.latitude is None or location.longitude is None:
+                raise ValidationError(f"{location.location_name} has no map coordinates.")
+            return _Point(
+                ref=ref,
+                label=location.location_name,
+                latitude=_coord(location.latitude),
+                longitude=_coord(location.longitude),
+                address=location.address,
+                kind="SERVICE_LOCATION",
+                service_location_id=location.id,
+            )
         # MAP_POINT and ADDRESS carry their own coordinates.
         return _Point(
             ref=ref,
@@ -484,6 +502,7 @@ class RoutePlannerService:
         setattr(route, f"{side}_kind", point.kind or spec.kind)
         setattr(route, f"{side}_customer_id", point.customer_id)
         setattr(route, f"{side}_warehouse_id", point.warehouse_id)
+        setattr(route, f"{side}_service_location_id", point.service_location_id)
         setattr(route, f"{side}_label", point.label[:255])
         setattr(route, f"{side}_latitude", round(point.latitude, 7))
         setattr(route, f"{side}_longitude", round(point.longitude, 7))
@@ -708,6 +727,7 @@ class RoutePlannerService:
                 kind=kind,
                 customer_id=getattr(route, f"{side}_customer_id"),
                 warehouse_id=getattr(route, f"{side}_warehouse_id"),
+                service_location_id=getattr(route, f"{side}_service_location_id"),
                 label=getattr(route, f"{side}_label"),
                 latitude=float(getattr(route, f"{side}_latitude")),
                 longitude=float(getattr(route, f"{side}_longitude")),

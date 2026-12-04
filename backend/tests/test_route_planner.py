@@ -628,3 +628,29 @@ async def test_pickers_receive_existing_customers_and_warehouses(client, ops_use
     warehouse_list = await client.get("/api/v1/warehouses", headers=auth_headers(ops_user))
     assert warehouse_list.status_code == 200, warehouse_list.text
     assert any(w["warehouseName"] == "Test Warehouse" and w["status"] == "ACTIVE" for w in warehouse_list.json())
+
+
+@pytest.mark.asyncio
+async def test_route_can_start_at_an_existing_service_location(client, ops_user, customers, warehouse, locations):
+    from app.core.enums import LocationStatus
+
+    active = await locations.create(13.0005, 80.1995, name="Koyambedu Service Point")
+    inactive = await locations.create(13.0, 80.19, name="Retired Point", status=LocationStatus.INACTIVE)
+
+    draft = _draft("From service point", {"kind": "SERVICE_LOCATION", "serviceLocationId": str(active.id)},
+                   _endpoint_warehouse(warehouse), [customers["B"]])
+    created = await _create(client, ops_user, draft)
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["start"]["kind"] == "SERVICE_LOCATION"
+    assert body["start"]["label"] == "Koyambedu Service Point"
+    assert body["start"]["serviceLocationId"] == str(active.id)
+
+    reloaded = await client.get(f"/api/v1/route-planner/routes/{body['id']}", headers=auth_headers(ops_user))
+    assert reloaded.json()["start"]["serviceLocationId"] == str(active.id)
+
+    retired = await _create(client, ops_user, _draft(
+        "From retired point", {"kind": "SERVICE_LOCATION", "serviceLocationId": str(inactive.id)},
+        _endpoint_warehouse(warehouse), [customers["B"]]))
+    assert retired.status_code == 400
+    assert "not active" in retired.text

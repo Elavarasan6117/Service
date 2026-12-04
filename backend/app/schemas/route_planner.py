@@ -10,7 +10,7 @@ from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import CamelModel
 
-EndpointKind = Literal["CUSTOMER", "WAREHOUSE", "MAP_POINT", "ADDRESS"]
+EndpointKind = Literal["CUSTOMER", "WAREHOUSE", "SERVICE_LOCATION", "MAP_POINT", "ADDRESS"]
 RouteType = Literal["CUSTOMER_ROUTE", "SERVICE_VISIT", "CUSTOM"]
 
 
@@ -23,6 +23,7 @@ class EndpointIn(CamelModel):
     kind: EndpointKind
     customer_id: uuid.UUID | None = None
     warehouse_id: uuid.UUID | None = None
+    service_location_id: uuid.UUID | None = None
     label: str | None = Field(None, max_length=255)
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
@@ -33,6 +34,8 @@ class EndpointIn(CamelModel):
             raise ValueError("A customer endpoint needs customerId.")
         if self.kind == "WAREHOUSE" and self.warehouse_id is None:
             raise ValueError("A warehouse endpoint needs warehouseId.")
+        if self.kind == "SERVICE_LOCATION" and self.service_location_id is None:
+            raise ValueError("A service location endpoint needs serviceLocationId.")
         if self.kind in ("MAP_POINT", "ADDRESS"):
             if self.latitude is None or self.longitude is None:
                 raise ValueError("A map or address endpoint needs latitude and longitude.")
@@ -115,6 +118,7 @@ class EndpointOut(CamelModel):
     kind: str
     customer_id: uuid.UUID | None
     warehouse_id: uuid.UUID | None
+    service_location_id: uuid.UUID | None = None
     label: str
     latitude: float
     longitude: float

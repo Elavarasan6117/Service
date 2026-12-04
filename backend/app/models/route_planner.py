@@ -33,7 +33,7 @@ from app.db.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixi
 
 ROUTE_STATUS_ENABLED = "ENABLED"
 ROUTE_STATUS_DISABLED = "DISABLED"
-ENDPOINT_KINDS = ("CUSTOMER", "WAREHOUSE", "MAP_POINT", "ADDRESS")
+ENDPOINT_KINDS = ("CUSTOMER", "WAREHOUSE", "SERVICE_LOCATION", "MAP_POINT", "ADDRESS")
 ROUTE_TYPES = ("CUSTOMER_ROUTE", "SERVICE_VISIT", "CUSTOM")
 
 
@@ -64,6 +64,9 @@ class PlannedRoute(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     start_warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("warehouses.id", ondelete="SET NULL")
     )
+    start_service_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("service_locations.id", ondelete="SET NULL")
+    )
     start_label: Mapped[str] = mapped_column(String(255), nullable=False)
     start_latitude: Mapped[Decimal] = mapped_column(Numeric(10, 7), nullable=False)
     start_longitude: Mapped[Decimal] = mapped_column(Numeric(10, 7), nullable=False)
@@ -74,6 +77,9 @@ class PlannedRoute(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     end_warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("warehouses.id", ondelete="SET NULL")
+    )
+    end_service_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("service_locations.id", ondelete="SET NULL")
     )
     end_label: Mapped[str] = mapped_column(String(255), nullable=False)
     end_latitude: Mapped[Decimal] = mapped_column(Numeric(10, 7), nullable=False)

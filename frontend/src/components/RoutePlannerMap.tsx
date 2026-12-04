@@ -23,6 +23,8 @@ interface Props {
   /** Manually placed road shaping points for the route being edited. */
   waypoints?: RouteWaypointDraft[]
   candidate?: CandidatePoint | null
+  /** Existing warehouses and service locations, shown for context so they can be seen and picked. */
+  contextPoints?: { latitude: number; longitude: number; label: string; kind: 'warehouse' | 'service' }[]
   /** Points chosen in the editor before a road route is calculated. */
   draftPoints?: { latitude: number; longitude: number; label: string; kind: 'start' | 'stop' | 'end' }[]
   /** When set, map clicks call onMapClick instead of doing nothing. */
@@ -39,6 +41,7 @@ export function RoutePlannerMap({
   editing = null,
   waypoints = [],
   candidate = null,
+  contextPoints = [],
   draftPoints = [],
   clickMode = 'off',
   onMapClick,
@@ -175,6 +178,26 @@ export function RoutePlannerMap({
     }
 
     // Road waypoints are small amber dots: they shape the road but are not stops.
+    // Context: warehouses (navy square with W) and service locations (small grey dot).
+    for (const point of contextPoints) {
+      const warehouse = point.kind === 'warehouse'
+      const svg = warehouse
+        ? '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26"><rect x="2" y="2" width="22" height="22" rx="5" fill="#1e3a8a" stroke="#ffffff" stroke-width="2"/><text x="13" y="18" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="700" fill="#ffffff">W</text></svg>'
+        : '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"><circle cx="7" cy="7" r="5" fill="#64748b" stroke="#ffffff" stroke-width="2"/></svg>'
+      const size = warehouse ? 26 : 14
+      next.push(new google.Marker({
+        map,
+        position: { lat: point.latitude, lng: point.longitude },
+        title: `${warehouse ? 'Warehouse' : 'Service location'}: ${point.label}`,
+        zIndex: warehouse ? 6 : 4,
+        icon: {
+          url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+          scaledSize: new google.Size(size, size),
+          anchor: new google.Point(size / 2, size / 2),
+        },
+      }))
+    }
+
     for (const point of draftPoints) {
       extend(point.latitude, point.longitude)
       const colour = point.kind === 'start' ? '#15803d' : point.kind === 'end' ? '#b91c1c' : '#0f172a'
@@ -208,7 +231,7 @@ export function RoutePlannerMap({
     if (hasBounds) {
       map.fitBounds(bounds, 48)
     }
-  }, [ready, routes, highlightedRouteId, editing, waypoints, candidate, draftPoints])
+  }, [ready, routes, highlightedRouteId, editing, waypoints, candidate, draftPoints, contextPoints])
 
   return (
     <div className="route-map">

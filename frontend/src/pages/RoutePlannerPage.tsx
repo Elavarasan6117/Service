@@ -76,6 +76,29 @@ export function RoutePlannerPage({ canWrite, canDelete }: Props) {
     }
   }, [search, statusFilter, page])
 
+  const [contextPoints, setContextPoints] = useState<
+    { latitude: number; longitude: number; label: string; kind: 'warehouse' | 'service' }[]
+  >([])
+  useEffect(() => {
+    let active = true
+    Promise.all([api.listWarehouses(), api.listServiceLocations({ status: 'ACTIVE', page_size: 1000 })])
+      .then(([warehouses, locations]) => {
+        if (!active) return
+        setContextPoints([
+          ...warehouses
+            .filter((w) => w.status === 'ACTIVE')
+            .map((w) => ({ latitude: w.latitude, longitude: w.longitude, label: w.warehouseName, kind: 'warehouse' as const })),
+          ...locations.items
+            .filter((l) => l.latitude !== null && l.longitude !== null)
+            .map((l) => ({ latitude: l.latitude as number, longitude: l.longitude as number, label: l.locationName, kind: 'service' as const })),
+        ])
+      })
+      .catch((exception: Error) => active && setError(`Could not load warehouses or service locations: ${exception.message}`))
+    return () => {
+      active = false
+    }
+  }, [])
+
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), search ? 250 : 0)
     return () => window.clearTimeout(timer)
@@ -351,6 +374,7 @@ export function RoutePlannerPage({ canWrite, canDelete }: Props) {
               <div className="card__body card__body--flush">
                 <RoutePlannerMap
                   routes={enabledRoutes}
+                  contextPoints={contextPoints}
                   highlightedRouteId={viewing?.id ?? null}
                   editing={null}
                   candidate={candidate}
