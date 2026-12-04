@@ -46,11 +46,11 @@ export default function App() {
       <header className="topbar">
         <span className="topbar__title">CHENNAI SERVICEABILITY OPERATIONS</span>
         <nav className="topbar__nav">
-          <NavLink to="/" end>
+          <NavLink to="/dashboard">
             Dashboard
           </NavLink>
           <NavLink to="/locations">Locations</NavLink>
-          <NavLink to="/route-planner">Route Planner</NavLink>
+          <NavLink to="/" end>Route Planner</NavLink>
           {can('CONFIG_READ') && <NavLink to="/admin">Administration</NavLink>}
         </nav>
         <div className="topbar__spacer" />
@@ -80,7 +80,7 @@ export default function App() {
 
       <Routes>
         <Route
-          path="/"
+          path="/dashboard"
           element={
             <DashboardPage
               canCreate={can('CUSTOMER_CREATE')}
@@ -114,6 +114,16 @@ export default function App() {
             ) : (
               <Navigate to="/" replace />
             )
+          }
+        />
+        {/* Route Planner is the home page. /route-planner stays valid for existing links. */}
+        <Route
+          path="/"
+          element={
+            <RoutePlannerPage
+              canWrite={can('ROUTE_PLAN_WRITE')}
+              canDelete={can('ROUTE_PLAN_DELETE')}
+            />
           }
         />
         <Route
