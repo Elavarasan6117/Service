@@ -13,6 +13,7 @@ import type {
   AddressSuggestion,
   ApiErrorBody,
   ConnectionCheck,
+  ConnectionPreview,
   PlannedRoute,
   PlannedRouteListPage,
   PlannedRouteSummary,
@@ -434,6 +435,12 @@ export const api = {
 
   deletePlannerRoute: (id: string) =>
     request<void>(`/route-planner/routes/${id}`, { method: 'DELETE' }),
+
+  connectionPreview: (payload: { latitude?: number; longitude?: number; customerId?: string }) =>
+    request<ConnectionPreview>('/route-planner/connection-preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   connectionCheck: (payload: { customerId?: string; latitude?: number; longitude?: number }) =>
     request<ConnectionCheck>('/route-planner/connection-check', {

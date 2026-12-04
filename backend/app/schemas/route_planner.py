@@ -258,3 +258,31 @@ class ConnectionCheckOut(CamelModel):
     skipped_routes: list[SkippedRouteOut]
     message: str | None
     rules: RouteRulesOut
+
+
+class ConnectionPreviewSuggestionOut(CamelModel):
+    route_id: uuid.UUID
+    route_code: str
+    route_name: str
+    nearest_stop_label: str
+    road_distance_to_stop_meters: int
+    suggested_insert_position: int
+    insert_after_label: str
+    insert_before_label: str
+    existing_distance_meters: int
+    existing_duration_seconds: int
+    proposed_distance_meters: int
+    proposed_duration_seconds: int
+    additional_distance_meters: int
+    additional_duration_seconds: int
+    stop_order: list[str]
+    geometry: str | None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ConnectionPreviewOut(CamelModel):
+    candidate: dict[str, float]
+    previews: list[ConnectionPreviewSuggestionOut]
+    message: str | None
+    evaluated_routes: int
+    enabled_routes: int

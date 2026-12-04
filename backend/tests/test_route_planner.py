@@ -685,3 +685,54 @@ async def test_service_location_can_be_a_route_stop(client, ops_user, customers,
     reloaded = await client.get(f"/api/v1/route-planner/routes/{body['id']}", headers=auth_headers(ops_user))
     assert [s["stopKind"] for s in reloaded.json()["stops"]] == ["SERVICE_LOCATION", "CUSTOMER"]
     assert reloaded.json()["legs"] == body["legs"]
+
+
+@pytest.mark.asyncio
+async def test_connection_preview_shows_road_routes_and_writes_nothing(client, ops_user, customers, warehouse, session):
+    from sqlalchemy import func, select as sa_select
+    from app.models.route_planner import PlannedRoute as _PR, PlannedRouteHistory as _H, PlannedRouteStop as _S
+
+    route = await _enabled_route(client, ops_user, customers, warehouse, name="Preview route")
+    disabled = await _enabled_route(client, ops_user, customers, warehouse, name="Hidden route")
+    await client.post(f"/api/v1/route-planner/routes/{disabled['id']}/status",
+                      json={"enabled": False, "version": 1}, headers=auth_headers(ops_user))
+
+    async def snapshot():
+        routes = (await session.execute(sa_select(_PR.id, _PR.version, _PR.total_distance_meters, _PR.geometry))).all()
+        stops = (await session.execute(sa_select(func.count(_S.id)))).scalar_one()
+        history = (await session.execute(sa_select(func.count(_H.id)))).scalar_one()
+        return sorted(map(tuple, routes), key=str), stops, history
+
+    before = await snapshot()
+    response = await client.post(
+        "/api/v1/route-planner/connection-preview",
+        json={"latitude": X[0], "longitude": X[1]},
+        headers=auth_headers(ops_user),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["enabledRoutes"] == 1  # the disabled route is never considered
+    assert len(body["previews"]) == 1
+    preview = body["previews"][0]
+    assert preview["routeName"] == "Preview route"
+    assert preview["suggestedInsertPosition"] == 2
+    assert preview["geometry"] == "fake_geometry"
+    assert preview["stopOrder"] == ["Bravo Stores", "New customer", "Charlie Mart"]
+    assert preview["proposedDistanceMeters"] > preview["existingDistanceMeters"]
+    assert preview["additionalDistanceMeters"] == preview["proposedDistanceMeters"] - preview["existingDistanceMeters"]
+
+    # Preview-only: the saved route, its version, its stops and the history are unchanged.
+    assert await snapshot() == before
+    stored = (await client.get(f"/api/v1/route-planner/routes/{route['id']}", headers=auth_headers(ops_user))).json()
+    assert stored["version"] == 1
+    assert [s["customerName"] for s in stored["stops"]] == ["Bravo Stores", "Charlie Mart"]
+
+
+@pytest.mark.asyncio
+async def test_connection_preview_reports_no_connection_for_far_points(client, ops_user, customers, warehouse):
+    await _enabled_route(client, ops_user, customers, warehouse)
+    body = (await client.post("/api/v1/route-planner/connection-preview",
+                              json={"latitude": FAR[0], "longitude": FAR[1]},
+                              headers=auth_headers(ops_user))).json()
+    assert body["previews"] == []
+    assert body["message"] == "No suitable connection found with existing enabled routes."

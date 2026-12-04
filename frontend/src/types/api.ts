@@ -469,3 +469,33 @@ export interface ConnectionCheck {
   }
 }
 
+// --- New customer route preview (preview only; nothing is saved) ---------
+
+export interface ConnectionPreviewSuggestion {
+  routeId: string
+  routeCode: string
+  routeName: string
+  nearestStopLabel: string
+  roadDistanceToStopMeters: number
+  suggestedInsertPosition: number
+  insertAfterLabel: string
+  insertBeforeLabel: string
+  existingDistanceMeters: number
+  existingDurationSeconds: number
+  proposedDistanceMeters: number
+  proposedDurationSeconds: number
+  additionalDistanceMeters: number
+  additionalDurationSeconds: number
+  stopOrder: string[]
+  geometry: string | null
+  warnings: string[]
+}
+
+export interface ConnectionPreview {
+  candidate: { latitude: number; longitude: number }
+  previews: ConnectionPreviewSuggestion[]
+  message: string | null
+  evaluatedRoutes: number
+  enabledRoutes: number
+}
+

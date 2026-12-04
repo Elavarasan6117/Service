@@ -25,6 +25,11 @@ interface Props {
   candidate?: CandidatePoint | null
   /** Existing warehouses and service locations, shown for context so they can be seen and picked. */
   contextPoints?: { latitude: number; longitude: number; label: string; kind: 'warehouse' | 'service' }[]
+  /** Preview-only: a candidate customer location. Dragging it reports the new position once, on release. */
+  previewPoint?: { latitude: number; longitude: number; label: string } | null
+  /** Preview-only: proposed road routes, drawn dashed so they are never mistaken for saved routes. */
+  previewRoutes?: { id: string; name: string; geometry: string | null; colour: string; selected: boolean }[]
+  onPreviewDragEnd?: (latitude: number, longitude: number) => void
   /** Points chosen in the editor before a road route is calculated. */
   draftPoints?: { latitude: number; longitude: number; label: string; kind: 'start' | 'stop' | 'end' }[]
   /** When set, map clicks call onMapClick instead of doing nothing. */
@@ -42,6 +47,9 @@ export function RoutePlannerMap({
   waypoints = [],
   candidate = null,
   contextPoints = [],
+  previewPoint = null,
+  previewRoutes = [],
+  onPreviewDragEnd,
   draftPoints = [],
   clickMode = 'off',
   onMapClick,
@@ -51,6 +59,8 @@ export function RoutePlannerMap({
   const mapRef = useRef<google.maps.Map | null>(null)
   const overlaysRef = useRef<Overlay[]>([])
   const clickRef = useRef<{ mode: Props['clickMode']; handler: Props['onMapClick'] }>({ mode: 'off', handler: undefined })
+  const dragRef = useRef<Props['onPreviewDragEnd']>(undefined)
+  dragRef.current = onPreviewDragEnd
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
 
@@ -198,6 +208,51 @@ export function RoutePlannerMap({
       }))
     }
 
+    // Preview routes: dashed lines in their own colours. Saved routes are not touched.
+    for (const preview of previewRoutes) {
+      if (!preview.geometry) continue
+      const path = decodePolyline(preview.geometry).map(([lat, lng]) => ({ lat, lng }))
+      if (path.length < 2) continue
+      next.push(new google.Polyline({
+        map,
+        path,
+        strokeColor: preview.colour,
+        strokeOpacity: 0,
+        strokeWeight: preview.selected ? 5 : 3,
+        clickable: false,
+        zIndex: preview.selected ? 15 : 12,
+        icons: [{
+          icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, scale: preview.selected ? 4 : 3 },
+          offset: '0',
+          repeat: '14px',
+        }],
+      }))
+    }
+
+    if (previewPoint) {
+      extend(previewPoint.latitude, previewPoint.longitude)
+      const marker = new google.Marker({
+        map,
+        position: { lat: previewPoint.latitude, lng: previewPoint.longitude },
+        title: `New customer (preview). Drag to move: ${previewPoint.label}`,
+        zIndex: 40,
+        draggable: true,
+        label: { text: 'N', color: '#ffffff', fontSize: '12px', fontWeight: '700' },
+        icon: {
+          url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"><rect x="6" y="6" width="18" height="18" rx="3" transform="rotate(45 15 15)" fill="#db2777" stroke="#ffffff" stroke-width="2"/></svg>',
+          )}`,
+          scaledSize: new google.Size(30, 30),
+          anchor: new google.Point(15, 15),
+        },
+      })
+      marker.addListener('dragend', (event) => {
+        if (!event.latLng) return
+        dragRef.current?.(Number(event.latLng.lat().toFixed(6)), Number(event.latLng.lng().toFixed(6)))
+      })
+      next.push(marker)
+    }
+
     for (const point of draftPoints) {
       extend(point.latitude, point.longitude)
       const colour = point.kind === 'start' ? '#15803d' : point.kind === 'end' ? '#b91c1c' : '#0f172a'
@@ -231,7 +286,7 @@ export function RoutePlannerMap({
     if (hasBounds) {
       map.fitBounds(bounds, 48)
     }
-  }, [ready, routes, highlightedRouteId, editing, waypoints, candidate, draftPoints, contextPoints])
+  }, [ready, routes, highlightedRouteId, editing, waypoints, candidate, draftPoints, contextPoints, previewPoint, previewRoutes])
 
   return (
     <div className="route-map">

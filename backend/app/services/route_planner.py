@@ -64,6 +64,8 @@ END_REF = "END"
 MAX_WAYPOINTS = 20
 MAX_CANDIDATE_ROUTES = 10
 MAX_SUGGESTIONS = 3
+MAX_PREVIEW_ROUTES = 3
+NEW_CUSTOMER_REF = "NEW"
 
 
 class RouteVersionConflictError(AppError):
@@ -877,6 +879,71 @@ class RoutePlannerService:
                 "maxStops": max_stops,
                 "maxDurationMinutes": max_duration_seconds // 60,
             },
+        }
+
+    async def connection_preview(
+        self,
+        point: tuple[float, float],
+        *,
+        customer_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        """Road-accurate previews of where a new customer could join enabled routes.
+
+        Read-only by construction: it reads routes, asks the routing provider for
+        geometry, and returns the result. It never writes a route, a stop, a
+        history row or a version number.
+        """
+        check = await self.connection_check(point, customer_id=customer_id)
+        previews: list[dict[str, Any]] = []
+        for suggestion in check["suggestions"][:MAX_PREVIEW_ROUTES]:
+            route = await self.get_route(uuid.UUID(suggestion["routeId"]))
+            names = await self.customer_names([s.customer_id for s in route.stops if s.customer_id])
+            service_names = await self.service_location_names(
+                [s.service_location_id for s in route.stops if s.service_location_id]
+            )
+            points = self._route_points(route, names, service_names)
+            # Stop position p is points[p]; the new customer goes in front of it.
+            insert_at = int(suggestion["suggestedInsertPosition"])
+            candidate = _Point(
+                ref=NEW_CUSTOMER_REF,
+                label="New customer",
+                latitude=point[0],
+                longitude=point[1],
+                kind="NEW_CUSTOMER",
+            )
+            proposed = points[:insert_at] + [candidate] + points[insert_at:]
+            saved_waypoints = [
+                WaypointSpec(w["fromRef"], w["toRef"], float(w["latitude"]), float(w["longitude"]))
+                for w in (route.waypoints or [])
+            ]
+            calculation = await self._calculate(proposed, saved_waypoints)
+            existing_distance = int(route.total_distance_meters or 0)
+            existing_duration = int(route.total_duration_seconds or 0)
+            previews.append({
+                "routeId": str(route.id),
+                "routeCode": route.route_code,
+                "routeName": route.route_name,
+                "nearestStopLabel": suggestion["nearestStopLabel"],
+                "roadDistanceToStopMeters": suggestion["roadDistanceToStopMeters"],
+                "suggestedInsertPosition": insert_at,
+                "insertAfterLabel": suggestion["insertAfterLabel"],
+                "insertBeforeLabel": suggestion["insertBeforeLabel"],
+                "existingDistanceMeters": existing_distance,
+                "existingDurationSeconds": existing_duration,
+                "proposedDistanceMeters": calculation.total_distance_meters,
+                "proposedDurationSeconds": calculation.total_duration_seconds,
+                "additionalDistanceMeters": calculation.total_distance_meters - existing_distance,
+                "additionalDurationSeconds": calculation.total_duration_seconds - existing_duration,
+                "stopOrder": [pt.label for pt in proposed[1:-1]],
+                "geometry": calculation.geometry,
+                "warnings": calculation.warnings,
+            })
+        return {
+            "candidate": {"latitude": point[0], "longitude": point[1]},
+            "previews": previews,
+            "message": None if previews else "No suitable connection found with existing enabled routes.",
+            "evaluatedRoutes": check["evaluatedRoutes"],
+            "enabledRoutes": check["enabledRoutes"],
         }
 
     @staticmethod

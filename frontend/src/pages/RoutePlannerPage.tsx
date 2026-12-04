@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api/client'
-import { type InsertionContext, CustomerSearch, RouteEditor } from '../components/RouteEditor'
+import { type InsertionContext, AddressSearch, CustomerSearch, RouteEditor } from '../components/RouteEditor'
 import { type CandidatePoint, ROUTE_COLOURS, RoutePlannerMap } from '../components/RoutePlannerMap'
 import type {
   ConnectionCheck,
+  ConnectionPreview,
   ConnectionSuggestion,
   Customer,
   PlannedRoute,
@@ -187,6 +188,76 @@ export function RoutePlannerPage({ canWrite, canDelete }: Props) {
       setError(errorText(exception))
     }
   }
+
+  // ----- Preview a new customer on saved routes (preview only; nothing is saved) -----
+  const PREVIEW_COLOURS = ['#db2777', '#d97706', '#0d9488', '#7c3aed']
+  const [previewPoint, setPreviewPoint] = useState<{ latitude: number; longitude: number; label: string } | null>(null)
+  const [preview, setPreview] = useState<ConnectionPreview | null>(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const [selectedPreviewId, setSelectedPreviewId] = useState<string | null>(null)
+  const [pickOnMap, setPickOnMap] = useState(false)
+  const [previewLat, setPreviewLat] = useState('')
+  const [previewLng, setPreviewLng] = useState('')
+  const previewCache = useRef(new Map<string, ConnectionPreview>())
+  const previewSeq = useRef(0)
+
+  // Calculate only after the user stops moving the point. Repeated points come from the cache,
+  // and a response for an older point is ignored when a newer one has started.
+  useEffect(() => {
+    const seq = ++previewSeq.current
+    if (!previewPoint) {
+      setPreview(null)
+      setSelectedPreviewId(null)
+      setPreviewBusy(false)
+      setPreviewError(null)
+      return
+    }
+    const key = `${previewPoint.latitude.toFixed(5)},${previewPoint.longitude.toFixed(5)}`
+    const cached = previewCache.current.get(key)
+    if (cached) {
+      setPreview(cached)
+      setSelectedPreviewId(cached.previews[0]?.routeId ?? null)
+      setPreviewBusy(false)
+      setPreviewError(null)
+      return
+    }
+    setPreview(null)
+    setSelectedPreviewId(null)
+    setPreviewBusy(false)
+    setPreviewError(null)
+    const timer = window.setTimeout(() => {
+      setPreviewBusy(true)
+      api
+        .connectionPreview({ latitude: previewPoint.latitude, longitude: previewPoint.longitude })
+        .then((result) => {
+          if (seq !== previewSeq.current) return
+          if (previewCache.current.size >= 30) {
+            const oldest = previewCache.current.keys().next().value
+            if (oldest !== undefined) previewCache.current.delete(oldest)
+          }
+          previewCache.current.set(key, result)
+          setPreview(result)
+          setSelectedPreviewId(result.previews[0]?.routeId ?? null)
+        })
+        .catch((exception) => {
+          if (seq === previewSeq.current) setPreviewError(errorText(exception))
+        })
+        .finally(() => {
+          if (seq === previewSeq.current) setPreviewBusy(false)
+        })
+    }, 600)
+    return () => window.clearTimeout(timer)
+  }, [previewPoint])
+
+  const previewRoutes = (preview?.previews ?? []).map((item, index) => ({
+    id: item.routeId,
+    name: item.routeName,
+    geometry: item.geometry,
+    colour: PREVIEW_COLOURS[index % PREVIEW_COLOURS.length],
+    selected: item.routeId === selectedPreviewId,
+  }))
+  const selectedPreview = preview?.previews.find((item) => item.routeId === selectedPreviewId) ?? null
 
   const candidate: CandidatePoint | null =
     checkCustomer && checkCustomer.latitude !== null && checkCustomer.longitude !== null
@@ -375,6 +446,15 @@ export function RoutePlannerPage({ canWrite, canDelete }: Props) {
                 <RoutePlannerMap
                   routes={enabledRoutes}
                   contextPoints={contextPoints}
+                  previewPoint={previewPoint}
+                  previewRoutes={previewRoutes}
+                  onPreviewDragEnd={(latitude, longitude) => setPreviewPoint({ latitude, longitude, label: 'New customer' })}
+                  clickMode={pickOnMap ? 'candidate' : 'off'}
+                  onMapClick={(latitude, longitude) => {
+                    if (!pickOnMap) return
+                    setPreviewPoint({ latitude, longitude, label: 'New customer' })
+                    setPickOnMap(false)
+                  }}
                   highlightedRouteId={viewing?.id ?? null}
                   editing={null}
                   candidate={candidate}
@@ -407,6 +487,100 @@ export function RoutePlannerPage({ canWrite, canDelete }: Props) {
                     <p className="subtle">{viewing.waypoints.length} manual road waypoint(s) saved.</p>
                   )}
                   <p className="subtle">Last changed by {viewing.updatedByLabel}{viewing.updatedAt ? ` on ${formatDate(viewing.updatedAt)}` : ''}.</p>
+                </div>
+              </div>
+            )}
+
+            {canWrite && (
+              <div className="card">
+                <div className="card__header">
+                  Preview New Customer Route
+                  <span className="subtle" style={{ textTransform: 'none' }}>Preview only. Nothing is saved.</span>
+                </div>
+                <div className="card__body">
+                  <AddressSearch
+                    onSelect={(label, latitude, longitude) => setPreviewPoint({ latitude, longitude, label })}
+                  />
+                  <div className="route-manual__coords" style={{ marginTop: 8 }}>
+                    <input className="input" inputMode="decimal" placeholder="Latitude" aria-label="Preview latitude"
+                      value={previewLat} onChange={(event) => setPreviewLat(event.target.value)} />
+                    <input className="input" inputMode="decimal" placeholder="Longitude" aria-label="Preview longitude"
+                      value={previewLng} onChange={(event) => setPreviewLng(event.target.value)} />
+                  </div>
+                  <div className="route-preview-actions">
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      disabled={previewLat.trim() === '' || previewLng.trim() === '' || Number.isNaN(Number(previewLat)) || Number.isNaN(Number(previewLng))}
+                      onClick={() => setPreviewPoint({ latitude: Number(previewLat), longitude: Number(previewLng), label: 'New customer' })}
+                    >
+                      Preview at coordinates
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn--sm ${pickOnMap ? 'btn--danger' : 'btn--secondary'}`}
+                      onClick={() => setPickOnMap((value) => !value)}
+                    >
+                      {pickOnMap ? 'Cancel map pick' : 'Click on map'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      disabled={!previewPoint}
+                      onClick={() => {
+                        setPreviewPoint(null)
+                        setPickOnMap(false)
+                      }}
+                    >
+                      Clear Preview
+                    </button>
+                  </div>
+                  <p className="subtle">You can also drag the pink N marker on the map.</p>
+
+                  {previewBusy && <p className="subtle">Calculating road routes…</p>}
+                  {previewError && (
+                    <div className="alert alert--error" role="alert">
+                      <span aria-hidden="true">⚠</span>
+                      <div className="alert__body">{previewError}</div>
+                    </div>
+                  )}
+                  {preview && !previewBusy && preview.previews.length === 0 && (
+                    <p className="empty">{preview.message}</p>
+                  )}
+                  {preview && preview.previews.length > 0 && (
+                    <>
+                      <div className="route-preview-options">
+                        {preview.previews.map((item, index) => (
+                          <button
+                            key={item.routeId}
+                            type="button"
+                            className={`btn btn--sm ${item.routeId === selectedPreviewId ? '' : 'btn--secondary'}`}
+                            style={{ borderLeft: `4px solid ${PREVIEW_COLOURS[index % PREVIEW_COLOURS.length]}` }}
+                            onClick={() => setSelectedPreviewId(item.routeId)}
+                          >
+                            {item.routeName}
+                          </button>
+                        ))}
+                      </div>
+                      {selectedPreview && (
+                        <dl className="route-suggestion__facts">
+                          <dt>Existing route</dt><dd>{selectedPreview.routeName}</dd>
+                          <dt>Nearest existing customer</dt><dd>{selectedPreview.nearestStopLabel}</dd>
+                          <dt>Road distance to connection</dt><dd>{km(selectedPreview.roadDistanceToStopMeters)}</dd>
+                          <dt>Suggested insertion</dt>
+                          <dd>Stop {selectedPreview.suggestedInsertPosition}, between {selectedPreview.insertAfterLabel} and {selectedPreview.insertBeforeLabel}</dd>
+                          <dt>Existing route distance</dt><dd>{km(selectedPreview.existingDistanceMeters)} · {minutes(selectedPreview.existingDurationSeconds)}</dd>
+                          <dt>Estimated additional distance</dt><dd>+{km(selectedPreview.additionalDistanceMeters)}</dd>
+                          <dt>Proposed total distance</dt><dd>{km(selectedPreview.proposedDistanceMeters)} · {minutes(selectedPreview.proposedDurationSeconds)}</dd>
+                          <dt>Estimated additional time</dt><dd>+{minutes(selectedPreview.additionalDurationSeconds)}</dd>
+                          <dt>Stop order in proposal</dt><dd>{selectedPreview.stopOrder.join(' → ')}</dd>
+                        </dl>
+                      )}
+                      {selectedPreview?.warnings.map((warning) => (
+                        <p key={warning} className="subtle">{warning}</p>
+                      ))}
+                    </>
+                  )}
                 </div>
               </div>
             )}

@@ -278,7 +278,7 @@ export function CustomerSearch({
   )
 }
 
-function AddressSearch({ onSelect }: { onSelect: (label: string, latitude: number, longitude: number) => void }) {
+export function AddressSearch({ onSelect }: { onSelect: (label: string, latitude: number, longitude: number) => void }) {
   const [query, setQuery] = useState('')
   const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([])
   const [error, setError] = useState<string | null>(null)

@@ -23,6 +23,8 @@ from app.models.user import User
 from app.schemas.route_planner import (
     ConnectionCheckIn,
     ConnectionCheckOut,
+    ConnectionPreviewOut,
+    ConnectionPreviewSuggestionOut,
     ConnectionSuggestionOut,
     EndpointOut,
     InsertionPreviewIn,
@@ -504,6 +506,39 @@ async def connection_check(
                 "duration": result["rules"]["maxDurationMinutes"],
             }
         ),
+    )
+
+
+@router.post("/connection-preview", response_model=ConnectionPreviewOut)
+async def connection_preview(
+    payload: ConnectionCheckIn,
+    session: DbSession,
+    config: ConfigDep,
+    user: User = Depends(require(Permission.ROUTE_PLAN_WRITE)),
+) -> ConnectionPreviewOut:
+    """Preview-only: road routes a new customer could join. Nothing is saved or modified."""
+    service = RoutePlannerService(session, config=config)
+    if payload.customer_id is not None:
+        customer = await session.get(Customer, payload.customer_id)
+        if customer is None:
+            raise NotFoundError("Customer not found.")
+        if customer.latitude is None or customer.longitude is None:
+            raise ValidationError("This customer has no map coordinates yet.")
+        point = (float(customer.latitude), float(customer.longitude))
+        customer_id = customer.id
+    else:
+        point = (payload.latitude, payload.longitude)
+        customer_id = None
+    result = await service.connection_preview(point, customer_id=customer_id)
+    previews = [
+        ConnectionPreviewSuggestionOut(**_camel_keys_snake(item)) for item in result["previews"]
+    ]
+    return ConnectionPreviewOut(
+        candidate=result["candidate"],
+        previews=previews,
+        message=result["message"],
+        evaluated_routes=result["evaluatedRoutes"],
+        enabled_routes=result["enabledRoutes"],
     )
 
 
