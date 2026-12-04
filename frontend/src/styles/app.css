@@ -726,4 +726,4 @@ table.data tbody tr:last-child td { border-bottom: none; }
 .route-manual__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .route-search__empty { padding: 4px 2px; }
 .route-search__results { max-height: 220px; }
-
+.route-stops__section { margin: 10px 0 4px; font-size: 12.5px; }

@@ -33,7 +33,8 @@ interface EndpointState {
 }
 
 interface StopState {
-  customerId: string
+  customerId: string | null
+  serviceLocationId: string | null
   customerName: string
   customerCode: string | null
   address: string | null
@@ -84,6 +85,7 @@ function stateFromRoute(route: PlannedRoute): EditorState {
     end: endpointFromRoute(route.end),
     stops: route.stops.map((s) => ({
       customerId: s.customerId,
+      serviceLocationId: s.serviceLocationId,
       customerName: s.customerName,
       customerCode: s.customerCode,
       address: s.address,
@@ -92,6 +94,11 @@ function stateFromRoute(route: PlannedRoute): EditorState {
     })),
     waypoints: route.waypoints.map((w) => ({ ...w })),
   }
+}
+
+/** A stop's name in waypoint references: plain customer id, or SVC:<service location id>. */
+function stopRef(stop: { customerId: string | null; serviceLocationId: string | null }): string {
+  return stop.serviceLocationId ? `SVC:${stop.serviceLocationId}` : String(stop.customerId)
 }
 
 function endpointDraft(endpoint: EndpointState): RouteEndpointDraft {
@@ -113,20 +120,22 @@ function buildDraft(state: EditorState): RouteDraft {
     routeType: state.routeType,
     start: endpointDraft(state.start),
     end: endpointDraft(state.end),
-    stops: state.stops.map((s) => ({ customerId: s.customerId })),
+    stops: state.stops.map((s) =>
+      s.serviceLocationId ? { serviceLocationId: s.serviceLocationId } : { customerId: s.customerId },
+    ),
     waypoints: state.waypoints,
   }
 }
 
 /** Refs as the server names them: START, each customer id, END. */
 function refsOf(state: EditorState): string[] {
-  return ['START', ...state.stops.map((s) => s.customerId), 'END']
+  return ['START', ...state.stops.map(stopRef), 'END']
 }
 
 function labelOfRef(state: EditorState, ref: string): string {
   if (ref === 'START') return state.start.label || 'Start'
   if (ref === 'END') return state.end.label || 'End'
-  return state.stops.find((s) => s.customerId === ref)?.customerName ?? 'Stop'
+  return state.stops.find((s) => stopRef(s) === ref)?.customerName ?? 'Stop'
 }
 
 function endpointReady(endpoint: EndpointState): boolean {
@@ -771,11 +780,30 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
         ...state.stops,
         {
           customerId: customer.id,
+          serviceLocationId: null,
           customerName: customer.customerName,
           customerCode: customer.customerCode,
           address: customer.formattedAddress || customer.address,
           latitude: customer.latitude,
           longitude: customer.longitude,
+        },
+      ],
+    })
+  }
+
+  const addServiceStop = (location: ServiceLocation) => {
+    if (location.latitude === null || location.longitude === null) return
+    update({
+      stops: [
+        ...state.stops,
+        {
+          customerId: null,
+          serviceLocationId: location.id,
+          customerName: location.locationName,
+          customerCode: location.serviceCode,
+          address: location.address,
+          latitude: location.latitude,
+          longitude: location.longitude,
         },
       ],
     })
@@ -928,12 +956,12 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
           />
 
           <fieldset className="route-stops">
-            <legend>Customer stops ({state.stops.length})</legend>
+            <legend>Stops ({state.stops.length})</legend>
             <p className="subtle">Drag a row, or use the arrows, to change the visiting order.</p>
             <ol className="route-stops__list">
               {state.stops.map((stop, index) => (
                 <li
-                  key={stop.customerId}
+                  key={stopRef(stop)}
                   className={`route-stops__item${dragIndex === index ? ' route-stops__item--dragging' : ''}`}
                   draggable
                   onDragStart={() => setDragIndex(index)}
@@ -955,17 +983,25 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
                   <button
                     type="button"
                     className="btn btn--danger btn--sm"
-                    onClick={() => update({ stops: state.stops.filter((s) => s.customerId !== stop.customerId) })}
+                    onClick={() => update({ stops: state.stops.filter((s) => stopRef(s) !== stopRef(stop)) })}
                   >
                     Remove
                   </button>
                 </li>
               ))}
             </ol>
+            <p className="subtle route-stops__section">Customers</p>
             <CustomerSearch
               placeholder="Add a customer stop"
-              excludeIds={state.stops.map((s) => s.customerId)}
+              excludeIds={state.stops.flatMap((s) => (s.customerId ? [s.customerId] : []))}
               onSelect={addStop}
+            />
+            <p className="subtle route-stops__section">Existing service locations</p>
+            <ServiceLocationList
+              locations={serviceLocations.filter(
+                (l) => !state.stops.some((s) => s.serviceLocationId === l.id),
+              )}
+              onSelect={addServiceStop}
             />
           </fieldset>
 
@@ -1113,6 +1149,7 @@ function stateFromRouteDraft(preview: RoutePreview): EditorState {
     end: endpointFromRoute(route.end),
     stops: route.stops.map((s) => ({
       customerId: s.customerId,
+      serviceLocationId: s.serviceLocationId,
       customerName: s.customerName,
       customerCode: s.customerCode,
       address: s.address,

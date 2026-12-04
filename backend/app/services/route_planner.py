@@ -103,13 +103,19 @@ class WaypointSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class StopSpec:
+    kind: str  # "CUSTOMER" or "SERVICE_LOCATION"
+    id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
 class DraftSpec:
     route_name: str
     description: str | None
     route_type: str
     start: EndpointSpec
     end: EndpointSpec
-    stop_customer_ids: list[uuid.UUID]
+    stops: list[StopSpec]
     waypoints: list[WaypointSpec]
 
 
@@ -157,6 +163,19 @@ def haversine_meters(a: tuple[float, float], b: tuple[float, float]) -> float:
         + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
     )
     return 2 * 6_371_000 * math.asin(min(1.0, math.sqrt(h)))
+
+
+def stop_ref(customer_id: uuid.UUID | None, service_location_id: uuid.UUID | None) -> str:
+    """Name a stop inside waypoint references. Customers keep their plain id; service locations get a prefix."""
+    if service_location_id is not None:
+        return f"SVC:{service_location_id}"
+    return str(customer_id)
+
+
+def stop_key(customer_id: uuid.UUID | None, service_location_id: uuid.UUID | None) -> str:
+    if service_location_id is not None:
+        return f"SERVICE_LOCATION:{service_location_id}"
+    return f"CUSTOMER:{customer_id}"
 
 
 def _actor_label(user: User) -> str:
@@ -290,6 +309,14 @@ class RoutePlannerService:
             "recently_updated": list(recent),
         }
 
+    async def service_location_names(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, ServiceLocation]:
+        if not ids:
+            return {}
+        rows = (
+            await self.session.execute(select(ServiceLocation).where(ServiceLocation.id.in_(ids)))
+        ).scalars().all()
+        return {loc.id: loc for loc in rows}
+
     async def customer_names(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, Customer]:
         if not ids:
             return {}
@@ -359,33 +386,56 @@ class RoutePlannerService:
 
     async def _resolve_points(self, draft: DraftSpec) -> list[_Point]:
         max_stops = await self.config.get_int(KEY_MAX_STOPS)
-        if len(draft.stop_customer_ids) > max_stops:
+        if len(draft.stops) > max_stops:
             raise RouteRuleViolationError(
                 f"A route can contain at most {max_stops} stops."
             )
-        if len(set(draft.stop_customer_ids)) != len(draft.stop_customer_ids):
-            raise ValidationError("A customer can appear only once in a route.")
+        keys = [(stop.kind, stop.id) for stop in draft.stops]
+        if len(set(keys)) != len(keys):
+            raise ValidationError("A stop can appear only once in a route.")
         if len(draft.waypoints) > MAX_WAYPOINTS:
             raise ValidationError(f"A route can contain at most {MAX_WAYPOINTS} waypoints.")
 
         start = await self._resolve_endpoint(draft.start, START_REF)
         end = await self._resolve_endpoint(draft.end, END_REF)
 
-        customers = await self.customer_names(draft.stop_customer_ids)
+        customers = await self.customer_names([x.id for x in draft.stops if x.kind == "CUSTOMER"])
+        services = await self.service_location_names(
+            [x.id for x in draft.stops if x.kind == "SERVICE_LOCATION"]
+        )
         stops: list[_Point] = []
-        for cid in draft.stop_customer_ids:
-            customer = customers.get(cid)
+        for spec in draft.stops:
+            if spec.kind == "SERVICE_LOCATION":
+                location = services.get(spec.id)
+                if location is None or location.status != LocationStatus.ACTIVE:
+                    raise ValidationError("One of the selected service locations is not active.")
+                if location.latitude is None or location.longitude is None:
+                    raise ValidationError(f"{location.location_name} has no map coordinates.")
+                stops.append(
+                    _Point(
+                        ref=stop_ref(None, location.id),
+                        label=location.location_name,
+                        latitude=_coord(location.latitude),
+                        longitude=_coord(location.longitude),
+                        customer_code=location.service_code,
+                        address=location.address,
+                        kind="SERVICE_LOCATION",
+                        service_location_id=location.id,
+                    )
+                )
+                continue
+            customer = customers.get(spec.id)
             if customer is None:
                 raise ValidationError("One of the selected customers does not exist.")
             if customer.latitude is None or customer.longitude is None:
                 raise ValidationError(f"{customer.customer_name} has no map coordinates.")
             stops.append(
                 _Point(
-                    ref=str(cid),
+                    ref=str(spec.id),
                     label=customer.customer_name,
                     latitude=_coord(customer.latitude),
                     longitude=_coord(customer.longitude),
-                    customer_id=cid,
+                    customer_id=spec.id,
                     customer_code=customer.customer_code,
                     address=customer.formatted_address or customer.address,
                     kind="CUSTOMER",
@@ -488,7 +538,7 @@ class RoutePlannerService:
             route_type=draft.route_type,
             start=draft.start,
             end=draft.end,
-            stop_customer_ids=list(draft.stop_customer_ids),
+            stops=list(draft.stops),
             waypoints=surviving,
         )
         return PreviewResult(points=points, calculation=calculation, draft=saved_draft)
@@ -517,7 +567,7 @@ class RoutePlannerService:
             "version": route.version,
             "start": route.start_label,
             "end": route.end_label,
-            "stopCustomerIds": [str(s.customer_id) for s in route.stops],
+            "stops": [stop_key(s.customer_id, s.service_location_id) for s in route.stops],
             "waypoints": route.waypoints,
             "legs": route.legs,
             "totalDistanceMeters": route.total_distance_meters,
@@ -562,6 +612,7 @@ class RoutePlannerService:
             PlannedRouteStop(
                 position=index + 1,
                 customer_id=point.customer_id,
+                service_location_id=point.service_location_id,
                 latitude=round(point.latitude, 7),
                 longitude=round(point.longitude, 7),
             )
@@ -673,6 +724,7 @@ class RoutePlannerService:
                 PlannedRouteStop(
                     position=s.position,
                     customer_id=s.customer_id,
+                    service_location_id=s.service_location_id,
                     latitude=s.latitude,
                     longitude=s.longitude,
                 )
@@ -706,21 +758,25 @@ class RoutePlannerService:
         Nothing is saved. The caller shows this and then saves it as a normal,
         version-checked update, which is the approval step.
         """
-        stop_ids = [s.customer_id for s in route.stops]
-        if customer_id in stop_ids:
+        existing = [stop_key(s.customer_id, s.service_location_id) for s in route.stops]
+        if f"CUSTOMER:{customer_id}" in existing:
             raise ValidationError("That customer is already on this route.")
         max_stops = await self.config.get_int(KEY_MAX_STOPS)
-        if len(stop_ids) + 1 > max_stops:
+        if len(route.stops) + 1 > max_stops:
             raise RouteRuleViolationError(f"This route already has the maximum of {max_stops} stops.")
-        if not 1 <= position <= len(stop_ids) + 1:
+        if not 1 <= position <= len(route.stops) + 1:
             raise ValidationError("Insert position is outside the route.")
 
-        new_order = list(stop_ids)
-        new_order.insert(position - 1, customer_id)
-        draft = self._draft_from_route(route, stop_customer_ids=new_order)
+        order = [
+            StopSpec("SERVICE_LOCATION", s.service_location_id) if s.service_location_id
+            else StopSpec("CUSTOMER", s.customer_id)
+            for s in route.stops
+        ]
+        order.insert(position - 1, StopSpec("CUSTOMER", customer_id))
+        draft = self._draft_from_route(route, stops=order)
         return await self.preview(draft)
 
-    def _draft_from_route(self, route: PlannedRoute, stop_customer_ids: list[uuid.UUID]) -> DraftSpec:
+    def _draft_from_route(self, route: PlannedRoute, stops: list[StopSpec]) -> DraftSpec:
         def endpoint(side: str) -> EndpointSpec:
             kind = getattr(route, f"{side}_kind")
             return EndpointSpec(
@@ -743,7 +799,7 @@ class RoutePlannerService:
             route_type=route.route_type,
             start=endpoint("start"),
             end=endpoint("end"),
-            stop_customer_ids=stop_customer_ids,
+            stops=stops,
             waypoints=waypoints,
         )
 
@@ -765,8 +821,10 @@ class RoutePlannerService:
         ).scalars().all()
 
         # Stop names are needed for labels. Load them in one query for all routes.
-        all_stop_ids = {s.customer_id for r in enabled for s in r.stops}
-        names = await self.customer_names(list(all_stop_ids))
+        all_customer_ids = {s.customer_id for r in enabled for s in r.stops if s.customer_id}
+        all_service_ids = {s.service_location_id for r in enabled for s in r.stops if s.service_location_id}
+        names = await self.customer_names(list(all_customer_ids))
+        service_names = await self.service_location_names(list(all_service_ids))
 
         skipped: list[dict[str, str]] = []
         candidates: list[tuple[float, PlannedRoute, list[_Point]]] = []
@@ -780,7 +838,7 @@ class RoutePlannerService:
             if route.total_distance_meters is None or len(route.legs or []) != len(route.stops) + 1:
                 skipped.append({"routeName": route.route_name, "reason": "Route has no current calculation."})
                 continue
-            points = self._route_points(route, names)
+            points = self._route_points(route, names, service_names)
             straight = min(haversine_meters(point, (p.latitude, p.longitude)) for p in points)
             # Road distance is never shorter than straight-line distance, so this
             # prefilter cannot exclude a route that would qualify.
@@ -822,7 +880,11 @@ class RoutePlannerService:
         }
 
     @staticmethod
-    def _route_points(route: PlannedRoute, names: dict[uuid.UUID, Customer]) -> list[_Point]:
+    def _route_points(
+        route: PlannedRoute,
+        names: dict[uuid.UUID, Customer],
+        service_names: dict[uuid.UUID, ServiceLocation],
+    ) -> list[_Point]:
         points = [
             _Point(
                 ref=START_REF,
@@ -833,6 +895,19 @@ class RoutePlannerService:
             )
         ]
         for stop in route.stops:
+            if stop.service_location_id is not None:
+                location = service_names.get(stop.service_location_id)
+                points.append(
+                    _Point(
+                        ref=stop_ref(None, stop.service_location_id),
+                        label=location.location_name if location else "Service location",
+                        latitude=float(stop.latitude),
+                        longitude=float(stop.longitude),
+                        service_location_id=stop.service_location_id,
+                        kind="SERVICE_LOCATION",
+                    )
+                )
+                continue
             customer = names.get(stop.customer_id)
             points.append(
                 _Point(

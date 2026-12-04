@@ -45,7 +45,14 @@ class EndpointIn(CamelModel):
 
 
 class StopIn(CamelModel):
-    customer_id: uuid.UUID
+    customer_id: uuid.UUID | None = None
+    service_location_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self) -> Self:
+        if (self.customer_id is None) == (self.service_location_id is None):
+            raise ValueError("A stop must be exactly one of customerId or serviceLocationId.")
+        return self
 
 
 class WaypointIn(CamelModel):
@@ -74,9 +81,9 @@ class RouteDraftIn(CamelModel):
 
     @model_validator(mode="after")
     def _unique_stops(self) -> Self:
-        ids = [s.customer_id for s in self.stops]
-        if len(set(ids)) != len(ids):
-            raise ValueError("A customer can appear only once in a route.")
+        keys = [(s.customer_id, s.service_location_id) for s in self.stops]
+        if len(set(keys)) != len(keys):
+            raise ValueError("A stop can appear only once in a route.")
         return self
 
 
@@ -126,7 +133,9 @@ class EndpointOut(CamelModel):
 
 class StopOut(CamelModel):
     position: int
-    customer_id: uuid.UUID
+    customer_id: uuid.UUID | None
+    service_location_id: uuid.UUID | None = None
+    stop_kind: str = "CUSTOMER"
     customer_code: str | None
     customer_name: str
     address: str | None

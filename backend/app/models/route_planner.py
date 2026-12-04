@@ -120,11 +120,18 @@ class PlannedRoute(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 
 class PlannedRouteStop(UUIDPrimaryKeyMixin, Base):
+    """One stop: exactly one of an existing customer or an existing service location."""
+
     __tablename__ = "planned_route_stops"
     __table_args__ = (
         UniqueConstraint("route_id", "position", name="uq_planned_route_stops_position"),
         UniqueConstraint("route_id", "customer_id", name="uq_planned_route_stops_customer"),
+        UniqueConstraint("route_id", "service_location_id", name="uq_planned_route_stops_service_location"),
         CheckConstraint("position >= 1", name="ck_planned_route_stops_position"),
+        CheckConstraint(
+            "(customer_id IS NULL) <> (service_location_id IS NULL)",
+            name="ck_planned_route_stops_one_target",
+        ),
     )
 
     route_id: Mapped[uuid.UUID] = mapped_column(
@@ -134,8 +141,11 @@ class PlannedRouteStop(UUIDPrimaryKeyMixin, Base):
         index=True,
     )
     position: Mapped[int] = mapped_column(Integer, nullable=False)
-    customer_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False, index=True
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    service_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("service_locations.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     latitude: Mapped[Decimal] = mapped_column(Numeric(10, 7), nullable=False)
     longitude: Mapped[Decimal] = mapped_column(Numeric(10, 7), nullable=False)

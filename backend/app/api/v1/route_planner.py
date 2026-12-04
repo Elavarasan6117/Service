@@ -47,6 +47,7 @@ from app.services.route_planner import (
     EndpointSpec,
     RouteVersionConflictError,
     RoutePlannerService,
+    StopSpec,
     WaypointSpec,
 )
 
@@ -77,7 +78,11 @@ def _draft_spec(payload: RouteDraftIn) -> DraftSpec:
         route_type=payload.route_type,
         start=_endpoint_spec(payload.start),
         end=_endpoint_spec(payload.end),
-        stop_customer_ids=[s.customer_id for s in payload.stops],
+        stops=[
+            StopSpec("SERVICE_LOCATION", s.service_location_id) if s.service_location_id
+            else StopSpec("CUSTOMER", s.customer_id)
+            for s in payload.stops
+        ],
         waypoints=[
             WaypointSpec(w.from_ref, w.to_ref, w.latitude, w.longitude)
             for w in payload.waypoints
@@ -108,14 +113,34 @@ def _minutes(seconds: int | None) -> int:
 async def _route_out(
     service: RoutePlannerService, route: PlannedRoute, warnings: list[str] | None = None
 ) -> RouteOut:
-    names = await service.customer_names([s.customer_id for s in route.stops])
+    customer_names = await service.customer_names([s.customer_id for s in route.stops if s.customer_id])
+    service_names = await service.service_location_names(
+        [s.service_location_id for s in route.stops if s.service_location_id]
+    )
     stops = []
     for stop in route.stops:
-        customer = names.get(stop.customer_id)
+        if stop.service_location_id is not None:
+            location = service_names.get(stop.service_location_id)
+            stops.append(
+                StopOut(
+                    position=stop.position,
+                    customer_id=None,
+                    service_location_id=stop.service_location_id,
+                    stop_kind="SERVICE_LOCATION",
+                    customer_code=location.service_code if location else None,
+                    customer_name=location.location_name if location else "Service location",
+                    address=location.address if location else None,
+                    latitude=float(stop.latitude),
+                    longitude=float(stop.longitude),
+                )
+            )
+            continue
+        customer = customer_names.get(stop.customer_id)
         stops.append(
             StopOut(
                 position=stop.position,
                 customer_id=stop.customer_id,
+                stop_kind="CUSTOMER",
                 customer_code=customer.customer_code if customer else None,
                 customer_name=customer.customer_name if customer else "Customer",
                 address=(customer.formatted_address or customer.address) if customer else None,
@@ -300,6 +325,8 @@ def _draft_view(draft: DraftSpec, points, calculation) -> RouteOut:
         StopOut(
             position=index + 1,
             customer_id=p.customer_id,
+            service_location_id=p.service_location_id,
+            stop_kind=p.kind or "CUSTOMER",
             customer_code=p.customer_code,
             customer_name=p.label,
             address=p.address,
@@ -357,7 +384,10 @@ def _draft_payload_from_spec(draft: DraftSpec) -> RouteDraftIn:
         route_type=draft.route_type,
         start=endpoint(draft.start),
         end=endpoint(draft.end),
-        stops=[StopIn(customer_id=cid) for cid in draft.stop_customer_ids],
+        stops=[
+            StopIn(customer_id=spec.id) if spec.kind == "CUSTOMER" else StopIn(service_location_id=spec.id)
+            for spec in draft.stops
+        ],
         waypoints=[
             WaypointIn(from_ref=w.from_ref, to_ref=w.to_ref, latitude=w.latitude, longitude=w.longitude)
             for w in draft.waypoints

@@ -654,3 +654,33 @@ async def test_route_can_start_at_an_existing_service_location(client, ops_user,
         _endpoint_warehouse(warehouse), [customers["B"]]))
     assert retired.status_code == 400
     assert "not active" in retired.text
+
+
+@pytest.mark.asyncio
+async def test_service_location_can_be_a_route_stop(client, ops_user, customers, warehouse, locations):
+    service = await locations.create(13.0010, 80.2150, name="Ayanavaram Service Point")
+    stop_list = [
+        {"serviceLocationId": str(service.id)},
+        {"customerId": str(customers["C"].id)},
+    ]
+    draft = {
+        "routeName": "Mixed stops",
+        "routeType": "CUSTOMER_ROUTE",
+        "start": _endpoint_customer(customers["A"]),
+        "end": _endpoint_warehouse(warehouse),
+        "stops": stop_list,
+        "waypoints": [{"fromRef": "SVC:" + str(service.id), "toRef": str(customers["C"].id),
+                       "latitude": 13.0012, "longitude": 80.2160}],
+    }
+    response = await client.post("/api/v1/route-planner/routes", json=draft, headers=auth_headers(ops_user))
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert [s["stopKind"] for s in body["stops"]] == ["SERVICE_LOCATION", "CUSTOMER"]
+    assert body["stops"][0]["customerName"] == "Ayanavaram Service Point"
+    assert body["stops"][0]["customerId"] is None
+    assert body["waypoints"][0]["fromRef"] == "SVC:" + str(service.id)
+
+    # Both stop kinds survive a reload.
+    reloaded = await client.get(f"/api/v1/route-planner/routes/{body['id']}", headers=auth_headers(ops_user))
+    assert [s["stopKind"] for s in reloaded.json()["stops"]] == ["SERVICE_LOCATION", "CUSTOMER"]
+    assert reloaded.json()["legs"] == body["legs"]

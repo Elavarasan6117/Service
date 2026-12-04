@@ -399,7 +399,7 @@ export function RoutePlannerPage({ canWrite, canDelete }: Props) {
                   <ol className="route-planner__stops">
                     <li><strong>Start:</strong> {viewing.start.label}</li>
                     {viewing.stops.map((stop) => (
-                      <li key={stop.customerId}>{stop.position}. {stop.customerName} <span className="subtle">{stop.customerCode}</span></li>
+                      <li key={stop.position}>{stop.position}. {stop.customerName} <span className="subtle">{stop.customerCode}</span></li>
                     ))}
                     <li><strong>End:</strong> {viewing.end.label}</li>
                   </ol>

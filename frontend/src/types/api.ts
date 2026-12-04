@@ -338,7 +338,7 @@ export interface RouteDraft {
   routeType: string
   start: RouteEndpointDraft
   end: RouteEndpointDraft
-  stops: { customerId: string }[]
+  stops: { customerId?: string | null; serviceLocationId?: string | null }[]
   waypoints: RouteWaypointDraft[]
 }
 
@@ -358,7 +358,9 @@ export interface PlannedRouteEndpoint {
 
 export interface PlannedRouteStop {
   position: number
-  customerId: string
+  customerId: string | null
+  serviceLocationId: string | null
+  stopKind: 'CUSTOMER' | 'SERVICE_LOCATION'
   customerCode: string | null
   customerName: string
   address: string | null
