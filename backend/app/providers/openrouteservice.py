@@ -122,7 +122,9 @@ class OpenRouteServiceClient:
         body = {
             "coordinates": [[p.longitude, p.latitude] for p in points],
             "geometry": True,
-            "instructions": False,
+            # ORS only returns the per-leg "segments" list when instructions are requested.
+            # Without it the response has no leg distances and the route cannot be priced.
+            "instructions": True,
             "units": "m",
         }
         data = await self._post_cached("/v2/directions/driving-car", body)

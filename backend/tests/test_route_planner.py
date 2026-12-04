@@ -540,6 +540,7 @@ async def test_ors_directions_parses_segments_and_sends_lng_lat_order():
     assert result.geometry == "abc"
     assert seen["auth"] == "test-key"
     assert json.loads(seen["body"])["coordinates"] == [[80.2, 13.0], [80.3, 13.1]]  # ORS wants lng,lat
+    assert json.loads(seen["body"])["instructions"] is True  # segments (per-leg metrics) need this
 
 
 @pytest.mark.asyncio
