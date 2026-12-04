@@ -729,3 +729,50 @@ table.data tbody tr:last-child td { border-bottom: none; }
 .route-stops__section { margin: 10px 0 4px; font-size: 12.5px; }
 .route-preview-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .route-preview-options { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+
+/* ---------------------------------------------------------------------------
+   Phone and small-tablet layout. Desktop rules above are unchanged.
+   --------------------------------------------------------------------------- */
+@media (max-width: 800px) {
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 10px 12px;
+    gap: 8px 12px;
+  }
+  .topbar__title { font-size: 13px; flex: 1 1 100%; }
+  .topbar__nav {
+    margin-left: 0;
+    flex: 1 1 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .topbar__nav a { white-space: nowrap; padding: 6px 10px; font-size: 13px; }
+  .topbar__spacer { display: none; }
+  .topbar__user { font-size: 12px; }
+}
+
+@media (max-width: 600px) {
+  .layout { padding: 10px; gap: 12px; }
+  .column { gap: 12px; }
+  .card__header { font-size: 13px; flex-wrap: wrap; gap: 4px; }
+  .route-planner__header h1 { font-size: 18px; }
+  .route-planner__header .btn { width: 100%; }
+  .route-planner__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .route-planner__actions .btn { margin: 2px 4px 2px 0; }
+  .route-editor__header { flex-wrap: wrap; }
+  .route-editor__header .btn { width: 100%; }
+  .route-editor__save .btn, .route-editor__calc .btn { width: 100%; }
+  .route-endpoint__row select { flex: 1 1 100%; }
+  .route-stops__item { grid-template-columns: 26px minmax(0, 1fr) auto auto auto; gap: 4px; padding: 6px; }
+  .route-stops__item .btn { padding: 4px 7px; }
+  .route-coords-grid, .route-manual__coords { grid-template-columns: 1fr; }
+  .route-map__canvas { height: 320px !important; }
+  .route-suggestion__facts { grid-template-columns: minmax(0, 1fr); }
+  .route-suggestion__facts dt { margin-top: 4px; font-weight: 600; }
+  .route-suggestion__actions .btn { flex: 1 1 100%; }
+  .route-preview-actions .btn { flex: 1 1 auto; }
+  .route-planner__pager { flex-wrap: wrap; }
+}

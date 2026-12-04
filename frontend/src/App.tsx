@@ -46,11 +46,11 @@ export default function App() {
       <header className="topbar">
         <span className="topbar__title">CHENNAI SERVICEABILITY OPERATIONS</span>
         <nav className="topbar__nav">
+          <NavLink to="/" end>Route Planner</NavLink>
           <NavLink to="/dashboard">
             Dashboard
           </NavLink>
           <NavLink to="/locations">Locations</NavLink>
-          <NavLink to="/" end>Route Planner</NavLink>
           {can('CONFIG_READ') && <NavLink to="/admin">Administration</NavLink>}
         </nav>
         <div className="topbar__spacer" />
