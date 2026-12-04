@@ -8,6 +8,7 @@ from app.api.v1 import (
     imports,
     map_dashboard,
     reports,
+    route_planner,
     service_locations,
     serviceability,
     stream,
@@ -23,6 +24,7 @@ api_router.include_router(map_dashboard.router)
 api_router.include_router(admin.router)
 api_router.include_router(imports.router)
 api_router.include_router(reports.router)
+api_router.include_router(route_planner.router)
 api_router.include_router(stream.router)
 
 __all__ = ["api_router"]

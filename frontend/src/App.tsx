@@ -6,6 +6,7 @@ import { AdminPage } from './pages/AdminPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { LocationsPage } from './pages/LocationsPage'
 import { LoginPage } from './pages/LoginPage'
+import { RoutePlannerPage } from './pages/RoutePlannerPage'
 import type { User } from './types/api'
 
 export default function App() {
@@ -49,6 +50,7 @@ export default function App() {
             Dashboard
           </NavLink>
           <NavLink to="/locations">Locations</NavLink>
+          <NavLink to="/route-planner">Route Planner</NavLink>
           {can('CONFIG_READ') && <NavLink to="/admin">Administration</NavLink>}
         </nav>
         <div className="topbar__spacer" />
@@ -112,6 +114,15 @@ export default function App() {
             ) : (
               <Navigate to="/" replace />
             )
+          }
+        />
+        <Route
+          path="/route-planner"
+          element={
+            <RoutePlannerPage
+              canWrite={can('ROUTE_PLAN_WRITE')}
+              canDelete={can('ROUTE_PLAN_DELETE')}
+            />
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -309,3 +309,159 @@ export interface ApiErrorBody {
     requestId: string | null
   }
 }
+
+// --- Customer Route Planner ---------------------------------------------
+
+export type RouteEndpointKind = 'CUSTOMER' | 'WAREHOUSE' | 'MAP_POINT' | 'ADDRESS'
+export type PlannedRouteStatus = 'ENABLED' | 'DISABLED'
+
+export interface RouteEndpointDraft {
+  kind: RouteEndpointKind
+  customerId?: string | null
+  warehouseId?: string | null
+  label?: string | null
+  latitude?: number | null
+  longitude?: number | null
+}
+
+export interface RouteWaypointDraft {
+  fromRef: string
+  toRef: string
+  latitude: number
+  longitude: number
+}
+
+export interface RouteDraft {
+  routeName: string
+  description: string | null
+  routeType: string
+  start: RouteEndpointDraft
+  end: RouteEndpointDraft
+  stops: { customerId: string }[]
+  waypoints: RouteWaypointDraft[]
+}
+
+export interface RouteSavePayload extends RouteDraft {
+  version?: number
+}
+
+export interface PlannedRouteEndpoint {
+  kind: RouteEndpointKind
+  customerId: string | null
+  warehouseId: string | null
+  label: string
+  latitude: number
+  longitude: number
+}
+
+export interface PlannedRouteStop {
+  position: number
+  customerId: string
+  customerCode: string | null
+  customerName: string
+  address: string | null
+  latitude: number
+  longitude: number
+}
+
+export interface PlannedRouteLeg {
+  fromRef: string
+  toRef: string
+  distanceMeters: number
+  durationSeconds: number
+}
+
+export interface PlannedRoute {
+  id: string | null
+  routeCode: string | null
+  routeName: string
+  description: string | null
+  routeType: string
+  status: PlannedRouteStatus | null
+  start: PlannedRouteEndpoint
+  end: PlannedRouteEndpoint
+  stops: PlannedRouteStop[]
+  waypoints: RouteWaypointDraft[]
+  legs: PlannedRouteLeg[]
+  geometry: string | null
+  totalDistanceMeters: number
+  totalDistanceKm: number
+  totalDurationSeconds: number
+  estimatedDurationMinutes: number
+  createdByLabel: string | null
+  createdAt: string | null
+  updatedByLabel: string | null
+  updatedAt: string | null
+  calculatedAt: string | null
+  version: number | null
+  warnings: string[]
+}
+
+export interface RoutePreview {
+  draft: RouteDraft
+  route: PlannedRoute
+}
+
+export interface PlannedRouteListItem {
+  id: string
+  routeCode: string
+  routeName: string
+  startLabel: string
+  endLabel: string
+  stopCount: number
+  totalDistanceMeters: number | null
+  totalDurationSeconds: number | null
+  status: PlannedRouteStatus
+  version: number
+  updatedByLabel: string
+  updatedAt: string
+}
+
+export interface PlannedRouteListPage {
+  items: PlannedRouteListItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface PlannedRouteSummary {
+  totalRoutes: number
+  enabledRoutes: number
+  disabledRoutes: number
+  customersAssigned: number
+  totalDistanceMeters: number
+  totalDistanceKm: number
+  recentlyUpdated: PlannedRouteListItem[]
+}
+
+export interface ConnectionSuggestion {
+  routeId: string
+  routeCode: string
+  routeName: string
+  nearestStopLabel: string
+  nearestStopCustomerId: string | null
+  roadDistanceToStopMeters: number
+  additionalDistanceMeters: number
+  additionalDurationSeconds: number
+  suggestedInsertPosition: number
+  insertAfterLabel: string
+  insertBeforeLabel: string
+  updatedTotalDistanceMeters: number
+  updatedTotalDurationSeconds: number
+  stopCountAfterInsert: number
+}
+
+export interface ConnectionCheck {
+  suggestions: ConnectionSuggestion[]
+  evaluatedRoutes: number
+  enabledRoutes: number
+  skippedRoutes: { routeName: string; reason: string }[]
+  message: string | null
+  rules: {
+    maxStopDistanceMeters: number
+    maxAdditionalDistanceMeters: number
+    maxStops: number
+    maxDurationMinutes: number
+  }
+}
+

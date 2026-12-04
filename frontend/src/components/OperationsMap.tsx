@@ -23,7 +23,7 @@ type MarkerEntry = { marker: google.maps.Marker; info?: google.maps.InfoWindow }
 
 let googleMapsPromise: Promise<void> | null = null
 
-function loadGoogleMaps(): Promise<void> {
+export function loadGoogleMaps(): Promise<void> {
   if (window.google?.maps) return Promise.resolve()
   if (googleMapsPromise) return googleMapsPromise
 

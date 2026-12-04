@@ -131,6 +131,8 @@ class Permission(StrEnum):
     USER_MANAGE = "USER_MANAGE"
     REPORT_EXPORT = "REPORT_EXPORT"
     AUDIT_DELETE = "AUDIT_DELETE"
+    ROUTE_PLAN_WRITE = "ROUTE_PLAN_WRITE"
+    ROUTE_PLAN_DELETE = "ROUTE_PLAN_DELETE"
 
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
@@ -147,6 +149,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
             Permission.CONFIG_READ,
             Permission.CONFIG_WRITE_GENERAL,
             Permission.REPORT_EXPORT,
+            Permission.ROUTE_PLAN_WRITE,
         }
     ),
     UserRole.OPERATIONS: frozenset(
@@ -158,6 +161,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
             Permission.SERVICE_LOCATION_WRITE,
             Permission.CONFIG_READ,
             Permission.REPORT_EXPORT,
+            Permission.ROUTE_PLAN_WRITE,
         }
     ),
     UserRole.SALES: frozenset(

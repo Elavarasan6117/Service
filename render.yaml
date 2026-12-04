@@ -54,6 +54,11 @@ services:
         value: google_maps
       - key: GOOGLE_MAPS_API_KEY
         sync: false
+      # Customer Route Planner road routing (OpenRouteService). Set in the Render
+      # dashboard as a secret. Without it the planner returns a clear
+      # "not configured" error; serviceability is unaffected.
+      - key: ORS_API_KEY
+        sync: false
       # No Redis is provisioned here. Rate limiting and live events degrade
       # to no-ops; route previews retain a short per-worker memory cache.
       # Add Render Key Value for shared route caching and live dashboard events.

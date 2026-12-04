@@ -72,6 +72,11 @@ DEFAULT_CONFIG = [
     ),
     ("AUTO_CHECK_ON_CUSTOMER_CREATE", "true", ConfigValueType.BOOL, False, None, None),
     ("AUTOMATIC_DECISION_ENABLED", "true", ConfigValueType.BOOL, True, None, None),
+    # Route planner connection rules. Mirrors alembic/versions/0005_route_planner.py.
+    ("ROUTE_PLANNER_MAX_STOP_DISTANCE_METERS", "2000", ConfigValueType.INT, True, "100", "50000"),
+    ("ROUTE_PLANNER_MAX_ADDITIONAL_DISTANCE_METERS", "3000", ConfigValueType.INT, True, "0", "100000"),
+    ("ROUTE_PLANNER_MAX_STOPS", "25", ConfigValueType.INT, True, "2", "25"),
+    ("ROUTE_PLANNER_MAX_DURATION_MINUTES", "240", ConfigValueType.INT, True, "10", "1440"),
 ]
 
 

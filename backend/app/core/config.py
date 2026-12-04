@@ -107,6 +107,14 @@ class Settings(BaseSettings):
     # container instead of the separately hosted private OSRM service.
     OSRM_BASE_URL: str = ""
 
+    # ---- Route planner (OpenRouteService) ------------------------------
+    # Used only by the Customer Route Planner. Serviceability decisions keep
+    # using ROUTING_PROVIDER, so a missing or exhausted ORS key never changes
+    # an AVAILABLE / NOT_AVAILABLE result.
+    ORS_API_KEY: str = ""
+    ORS_BASE_URL: str = "https://api.openrouteservice.org"
+    ROUTE_PLANNER_CACHE_TTL_SECONDS: int = 86400
+
     PROVIDER_TIMEOUT_SECONDS: float = 8.0
     PROVIDER_MAX_RETRIES: int = 3
     PROVIDER_BACKOFF_BASE_SECONDS: float = 0.5

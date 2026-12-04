@@ -12,6 +12,13 @@
 import type {
   AddressSuggestion,
   ApiErrorBody,
+  ConnectionCheck,
+  PlannedRoute,
+  PlannedRouteListPage,
+  PlannedRouteSummary,
+  RoutePreview,
+  RouteSavePayload,
+  RouteDraft,
   AppConfigItem,
   ConfigAuditItem,
   Customer,
@@ -374,6 +381,62 @@ export const api = {
       `/imports/${batchId}/commit`,
       { method: 'POST' },
     ),
+
+  // --- Customer Route Planner -------------------------------------------
+
+  routePlannerSummary: () =>
+    request<PlannedRouteSummary>('/route-planner/routes/summary'),
+
+  listPlannerRoutes: (params: Record<string, string | number | undefined> = {}) =>
+    request<PlannedRouteListPage>(`/route-planner/routes${qs(params)}`),
+
+  listEnabledPlannerRoutes: () =>
+    request<PlannedRoute[]>('/route-planner/routes/enabled'),
+
+  getPlannerRoute: (id: string) =>
+    request<PlannedRoute>(`/route-planner/routes/${id}`),
+
+  createPlannerRoute: (payload: RouteSavePayload) =>
+    request<PlannedRoute>('/route-planner/routes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePlannerRoute: (id: string, payload: RouteSavePayload) =>
+    request<PlannedRoute>(`/route-planner/routes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  previewPlannerRoute: (payload: RouteDraft) =>
+    request<RoutePreview>('/route-planner/routes/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  insertionPreview: (id: string, customerId: string, position: number, version: number) =>
+    request<RoutePreview>(`/route-planner/routes/${id}/insertion-preview`, {
+      method: 'POST',
+      body: JSON.stringify({ customerId, position, version }),
+    }),
+
+  setPlannerRouteStatus: (id: string, enabled: boolean, version: number) =>
+    request<PlannedRoute>(`/route-planner/routes/${id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled, version }),
+    }),
+
+  duplicatePlannerRoute: (id: string) =>
+    request<PlannedRoute>(`/route-planner/routes/${id}/duplicate`, { method: 'POST' }),
+
+  deletePlannerRoute: (id: string) =>
+    request<void>(`/route-planner/routes/${id}`, { method: 'DELETE' }),
+
+  connectionCheck: (payload: { customerId?: string; latitude?: number; longitude?: number }) =>
+    request<ConnectionCheck>('/route-planner/connection-check', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 }
 
 function qs(params: Record<string, string | number | undefined>): string {

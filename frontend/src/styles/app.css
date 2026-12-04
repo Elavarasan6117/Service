@@ -611,3 +611,111 @@ table.data tbody tr:last-child td { border-bottom: none; }
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+/* ---------------------------------------------------------------------------
+   Customer Route Planner. Additive; does not change existing components.
+   --------------------------------------------------------------------------- */
+
+.layout.route-planner { grid-template-columns: 1fr; }
+.route-planner__full { width: 100%; }
+.route-planner__header {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+.route-planner__header h1 { margin: 0 0 4px; font-size: 20px; }
+.route-planner__header p { margin: 0; }
+.route-planner__metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.route-planner__grid {
+  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start;
+}
+.route-planner__side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (max-width: 1100px) { .route-planner__grid { grid-template-columns: 1fr; } }
+
+.route-planner__filters { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 8px; margin-bottom: 12px; }
+@media (max-width: 600px) { .route-planner__filters { grid-template-columns: 1fr; } }
+.route-planner__actions { white-space: nowrap; }
+.route-planner__actions .btn { margin-left: 4px; }
+.route-planner__row--active td { background: var(--surface-2); }
+.route-planner__pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }
+.route-planner__recent { margin-top: 12px; }
+.route-planner__stops { margin: 8px 0; padding-left: 20px; font-size: 13px; }
+.route-planner__stops li { margin: 3px 0; }
+
+.route-map { position: relative; }
+.route-map__canvas { width: 100%; border-radius: var(--radius-sm); background: var(--surface-2); }
+.route-map__hint { margin: 8px 2px 0; font-size: 12.5px; color: var(--text-muted); }
+
+.route-search { position: relative; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.route-search__results {
+  list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface);
+}
+.route-search__option {
+  width: 100%; text-align: left; background: transparent; border: none; color: var(--text);
+  padding: 8px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px;
+}
+.route-search__option:hover:not(:disabled) { background: var(--surface-2); }
+.route-search__option:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.route-endpoint {
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin: 0 0 12px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.route-endpoint legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+.route-endpoint__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.route-endpoint__row select { flex: 0 1 220px; }
+.route-endpoint__current { font-size: 13px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+.route-stops, .route-waypoints {
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin: 0 0 12px;
+}
+.route-stops legend, .route-waypoints legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+.route-stops__list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.route-stops__item {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center;
+  padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+  cursor: grab;
+}
+.route-stops__item--dragging { opacity: 0.5; }
+.route-stops__badge {
+  width: 24px; height: 24px; border-radius: 50%; background: var(--brand-solid); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
+}
+.route-stops__name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-waypoints__list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.route-waypoints__list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+.route-editor__header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.route-editor__header h2 { margin: 0; font-size: 18px; }
+.route-editor__grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .route-editor__grid { grid-template-columns: 1fr; } }
+.route-editor__form, .route-editor__side { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.route-editor__calc { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 8px; }
+.route-editor__save { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.route-legs { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13px; }
+.route-legs__title { font-weight: 600; margin-bottom: 6px; }
+.route-legs ol { margin: 0 0 6px; padding-left: 20px; }
+.route-legs li { margin: 3px 0; }
+
+.route-suggestion {
+  border: 1px solid var(--border); border-left: 4px solid var(--brand-solid); border-radius: var(--radius-sm);
+  padding: 10px 12px; margin-bottom: 10px; background: var(--surface);
+}
+.route-suggestion__title { font-size: 13.5px; margin-bottom: 6px; }
+.route-suggestion__facts {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0 0 8px; font-size: 12.5px;
+}
+.route-suggestion__facts dt { color: var(--text-muted); }
+.route-suggestion__facts dd { margin: 0; }
+.route-suggestion__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  min-width: 0;
+}
+.input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }

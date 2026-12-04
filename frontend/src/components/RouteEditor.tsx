@@ -1,0 +1,855 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { ApiError, api } from '../api/client'
+import type {
+  AddressSuggestion,
+  Customer,
+  PlannedRoute,
+  PlannedRouteEndpoint,
+  RouteDraft,
+  RouteEndpointDraft,
+  RouteEndpointKind,
+  RoutePreview,
+  RouteWaypointDraft,
+  Warehouse,
+} from '../types/api'
+import { RoutePlannerMap, type CandidatePoint } from './RoutePlannerMap'
+
+// ----------------------------------------------------------------------
+// Editor model
+// ----------------------------------------------------------------------
+
+interface EndpointState {
+  kind: RouteEndpointKind
+  customerId: string | null
+  warehouseId: string | null
+  label: string
+  latitude: number | null
+  longitude: number | null
+}
+
+interface StopState {
+  customerId: string
+  customerName: string
+  customerCode: string | null
+  address: string | null
+  latitude: number
+  longitude: number
+}
+
+interface EditorState {
+  name: string
+  description: string
+  routeType: string
+  start: EndpointState
+  end: EndpointState
+  stops: StopState[]
+  waypoints: RouteWaypointDraft[]
+}
+
+const EMPTY_ENDPOINT: EndpointState = {
+  kind: 'CUSTOMER',
+  customerId: null,
+  warehouseId: null,
+  label: '',
+  latitude: null,
+  longitude: null,
+}
+
+function endpointFromRoute(endpoint: PlannedRouteEndpoint): EndpointState {
+  return {
+    kind: endpoint.kind,
+    customerId: endpoint.customerId,
+    warehouseId: endpoint.warehouseId,
+    label: endpoint.label,
+    latitude: endpoint.latitude,
+    longitude: endpoint.longitude,
+  }
+}
+
+function stateFromRoute(route: PlannedRoute): EditorState {
+  return {
+    name: route.routeName,
+    description: route.description ?? '',
+    routeType: route.routeType,
+    start: endpointFromRoute(route.start),
+    end: endpointFromRoute(route.end),
+    stops: route.stops.map((s) => ({
+      customerId: s.customerId,
+      customerName: s.customerName,
+      customerCode: s.customerCode,
+      address: s.address,
+      latitude: s.latitude,
+      longitude: s.longitude,
+    })),
+    waypoints: route.waypoints.map((w) => ({ ...w })),
+  }
+}
+
+function endpointDraft(endpoint: EndpointState): RouteEndpointDraft {
+  if (endpoint.kind === 'CUSTOMER') return { kind: 'CUSTOMER', customerId: endpoint.customerId }
+  if (endpoint.kind === 'WAREHOUSE') return { kind: 'WAREHOUSE', warehouseId: endpoint.warehouseId }
+  return {
+    kind: endpoint.kind,
+    label: endpoint.label,
+    latitude: endpoint.latitude,
+    longitude: endpoint.longitude,
+  }
+}
+
+function buildDraft(state: EditorState): RouteDraft {
+  return {
+    routeName: state.name.trim(),
+    description: state.description.trim() || null,
+    routeType: state.routeType,
+    start: endpointDraft(state.start),
+    end: endpointDraft(state.end),
+    stops: state.stops.map((s) => ({ customerId: s.customerId })),
+    waypoints: state.waypoints,
+  }
+}
+
+/** Refs as the server names them: START, each customer id, END. */
+function refsOf(state: EditorState): string[] {
+  return ['START', ...state.stops.map((s) => s.customerId), 'END']
+}
+
+function labelOfRef(state: EditorState, ref: string): string {
+  if (ref === 'START') return state.start.label || 'Start'
+  if (ref === 'END') return state.end.label || 'End'
+  return state.stops.find((s) => s.customerId === ref)?.customerName ?? 'Stop'
+}
+
+function endpointReady(endpoint: EndpointState): boolean {
+  if (endpoint.kind === 'CUSTOMER') return Boolean(endpoint.customerId)
+  if (endpoint.kind === 'WAREHOUSE') return Boolean(endpoint.warehouseId)
+  return endpoint.latitude !== null && endpoint.longitude !== null && endpoint.label.trim() !== ''
+}
+
+function endpointSummary(endpoint: EndpointState): string {
+  if (!endpointReady(endpoint)) return 'Not selected'
+  return endpoint.label || `${endpoint.latitude?.toFixed(5)}, ${endpoint.longitude?.toFixed(5)}`
+}
+
+function formatKm(meters: number): string {
+  return `${(meters / 1000).toFixed(2)} km`
+}
+
+function formatMinutes(seconds: number): string {
+  return `${Math.ceil(seconds / 60)} min`
+}
+
+function newSessionToken(): string {
+  try {
+    return crypto.randomUUID()
+  } catch {
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  }
+}
+
+// ----------------------------------------------------------------------
+// Searchable pickers
+// ----------------------------------------------------------------------
+
+function useDebounced<T>(value: T, delay = 300): T {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delay)
+    return () => window.clearTimeout(timer)
+  }, [value, delay])
+  return debounced
+}
+
+export function CustomerSearch({
+  placeholder = 'Search customers by name, code or address',
+  onSelect,
+  excludeIds = [],
+}: {
+  placeholder?: string
+  onSelect: (customer: Customer) => void
+  excludeIds?: string[]
+}) {
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<Customer[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const debounced = useDebounced(query.trim())
+
+  useEffect(() => {
+    if (debounced.length < 2) {
+      setResults([])
+      return
+    }
+    let active = true
+    setBusy(true)
+    api
+      .listCustomers({ q: debounced, page_size: 8 })
+      .then((page) => {
+        if (active) {
+          setResults(page.items)
+          setError(null)
+        }
+      })
+      .catch((exception: Error) => active && setError(exception.message))
+      .finally(() => active && setBusy(false))
+    return () => {
+      active = false
+    }
+  }, [debounced])
+
+  return (
+    <div className="route-search">
+      <input
+        className="input"
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={placeholder}
+        aria-label={placeholder}
+      />
+      {busy && <span className="subtle">Searching…</span>}
+      {error && <div className="field__error">{error}</div>}
+      {results.length > 0 && (
+        <ul className="route-search__results" role="listbox">
+          {results.map((customer) => {
+            const hasCoordinates = customer.latitude !== null && customer.longitude !== null
+            const excluded = excludeIds.includes(customer.id)
+            return (
+              <li key={customer.id}>
+                <button
+                  type="button"
+                  className="route-search__option"
+                  disabled={!hasCoordinates || excluded}
+                  onClick={() => {
+                    onSelect(customer)
+                    setQuery('')
+                    setResults([])
+                  }}
+                >
+                  <strong>{customer.customerName}</strong>
+                  <span className="subtle"> {customer.customerCode}</span>
+                  <div className="subtle">
+                    {excluded
+                      ? 'Already on this route'
+                      : hasCoordinates
+                        ? customer.formattedAddress || customer.address
+                        : 'No map coordinates — cannot be routed'}
+                  </div>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function AddressSearch({ onSelect }: { onSelect: (label: string, latitude: number, longitude: number) => void }) {
+  const [query, setQuery] = useState('')
+  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const sessionToken = useRef(newSessionToken())
+  const debounced = useDebounced(query.trim(), 350)
+
+  useEffect(() => {
+    if (debounced.length < 3) {
+      setSuggestions([])
+      return
+    }
+    let active = true
+    api
+      .autocomplete(debounced, sessionToken.current)
+      .then((items) => active && setSuggestions(items.slice(0, 6)))
+      .catch((exception: Error) => active && setError(exception.message))
+    return () => {
+      active = false
+    }
+  }, [debounced])
+
+  const choose = async (suggestion: AddressSuggestion) => {
+    try {
+      const resolved = await api.geocode(suggestion.description, suggestion.placeId, sessionToken.current)
+      sessionToken.current = newSessionToken()
+      onSelect(resolved.formattedAddress || suggestion.description, resolved.latitude, resolved.longitude)
+      setQuery('')
+      setSuggestions([])
+      setError(null)
+    } catch (exception) {
+      setError(exception instanceof ApiError ? exception.message : (exception as Error).message)
+    }
+  }
+
+  return (
+    <div className="route-search">
+      <input
+        className="input"
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="Search an address (Google Maps)"
+        aria-label="Search an address"
+      />
+      {error && <div className="field__error">{error}</div>}
+      {suggestions.length > 0 && (
+        <ul className="route-search__results" role="listbox">
+          {suggestions.map((s) => (
+            <li key={s.placeId}>
+              <button type="button" className="route-search__option" onClick={() => void choose(s)}>
+                <strong>{s.mainText}</strong>
+                <div className="subtle">{s.secondaryText}</div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function EndpointPicker({
+  title,
+  value,
+  onChange,
+  warehouses,
+  mapPickActive,
+  onToggleMapPick,
+}: {
+  title: string
+  value: EndpointState
+  onChange: (next: EndpointState) => void
+  warehouses: Warehouse[]
+  mapPickActive: boolean
+  onToggleMapPick: () => void
+}) {
+  const setKind = (kind: RouteEndpointKind) => onChange({ ...EMPTY_ENDPOINT, kind })
+  return (
+    <fieldset className="route-endpoint">
+      <legend>{title}</legend>
+      <div className="route-endpoint__row">
+        <select
+          className="input"
+          value={value.kind}
+          onChange={(event) => setKind(event.target.value as RouteEndpointKind)}
+          aria-label={`${title} type`}
+        >
+          <option value="CUSTOMER">Existing customer</option>
+          <option value="WAREHOUSE">Warehouse</option>
+          <option value="MAP_POINT">Map point</option>
+          <option value="ADDRESS">Address search</option>
+        </select>
+        <span className="route-endpoint__current">{endpointSummary(value)}</span>
+      </div>
+
+      {value.kind === 'CUSTOMER' && (
+        <CustomerSearch
+          placeholder="Search a customer for this point"
+          onSelect={(customer) =>
+            onChange({
+              kind: 'CUSTOMER',
+              customerId: customer.id,
+              warehouseId: null,
+              label: customer.customerName,
+              latitude: customer.latitude,
+              longitude: customer.longitude,
+            })
+          }
+        />
+      )}
+
+      {value.kind === 'WAREHOUSE' && (
+        <select
+          className="input"
+          value={value.warehouseId ?? ''}
+          onChange={(event) => {
+            const warehouse = warehouses.find((w) => w.id === event.target.value)
+            if (!warehouse) return
+            onChange({
+              kind: 'WAREHOUSE',
+              customerId: null,
+              warehouseId: warehouse.id,
+              label: warehouse.warehouseName,
+              latitude: warehouse.latitude,
+              longitude: warehouse.longitude,
+            })
+          }}
+          aria-label={`${title} warehouse`}
+        >
+          <option value="">Choose a warehouse…</option>
+          {warehouses
+            .filter((w) => w.status === 'ACTIVE')
+            .map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.warehouseName}
+              </option>
+            ))}
+        </select>
+      )}
+
+      {value.kind === 'MAP_POINT' && (
+        <button type="button" className={`btn btn--sm ${mapPickActive ? 'btn--danger' : 'btn--secondary'}`} onClick={onToggleMapPick}>
+          {mapPickActive ? 'Stop picking on map' : 'Pick on map'}
+        </button>
+      )}
+
+      {value.kind === 'ADDRESS' && (
+        <AddressSearch
+          onSelect={(label, latitude, longitude) =>
+            onChange({ kind: 'ADDRESS', customerId: null, warehouseId: null, label, latitude, longitude })
+          }
+        />
+      )}
+    </fieldset>
+  )
+}
+
+// ----------------------------------------------------------------------
+// Editor
+// ----------------------------------------------------------------------
+
+export interface InsertionContext {
+  customerId: string
+  position: number
+  preview: RoutePreview
+}
+
+interface Props {
+  /** Route being edited, or null to create a new one. */
+  route: PlannedRoute | null
+  /** Pre-filled from an accepted connection suggestion. Nothing is saved until the user saves. */
+  insertion?: InsertionContext | null
+  /** Enabled routes, drawn as context. The route being edited is excluded here. */
+  enabledRoutes: PlannedRoute[]
+  candidate?: CandidatePoint | null
+  onClose: () => void
+  onSaved: (route: PlannedRoute) => void
+}
+
+export function RouteEditor({ route, insertion = null, enabledRoutes, candidate = null, onClose, onSaved }: Props) {
+  const initialState = useMemo<EditorState>(() => {
+    if (insertion) return stateFromRouteDraft(insertion.preview)
+    if (route) return stateFromRoute(route)
+    return {
+      name: '',
+      description: '',
+      routeType: 'CUSTOMER_ROUTE',
+      start: EMPTY_ENDPOINT,
+      end: EMPTY_ENDPOINT,
+      stops: [],
+      waypoints: [],
+    }
+  }, [route, insertion])
+
+  const [state, setState] = useState<EditorState>(initialState)
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([])
+  const [clickMode, setClickMode] = useState<'off' | 'waypoint' | 'start' | 'end'>('off')
+  const [waypointLeg, setWaypointLeg] = useState(0)
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(insertion ? 'Suggested insertion loaded. Review the route, then save to apply it.' : null)
+
+  // The last calculated preview and the draft it was calculated from. Save is
+  // only enabled while these still match, so the saved route always matches
+  // what was previewed.
+  const initialPreview = insertion?.preview.route ?? route
+  const [preview, setPreview] = useState<PlannedRoute | null>(initialPreview)
+  const [calculatedKey, setCalculatedKey] = useState<string | null>(
+    initialPreview ? JSON.stringify(buildDraft(initialState)) : null,
+  )
+
+  useEffect(() => {
+    let active = true
+    api.listWarehouses().then((list) => active && setWarehouses(list)).catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const draft = useMemo(() => buildDraft(state), [state])
+  const draftKey = JSON.stringify(draft)
+  const stale = preview !== null && calculatedKey !== draftKey
+  const legs = refsOf(state)
+  const legOptions = legs.slice(0, -1).map((from, index) => ({
+    index,
+    label: `${labelOfRef(state, from)} → ${labelOfRef(state, legs[index + 1])}`,
+  }))
+  const readyToCalculate =
+    state.name.trim().length > 0 && endpointReady(state.start) && endpointReady(state.end)
+
+  const update = (patch: Partial<EditorState>) => {
+    setState((current) => ({ ...current, ...patch }))
+    setNotice(null)
+  }
+
+  const calculate = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await api.previewPlannerRoute(draft)
+      setPreview(result.route)
+      // The server may drop waypoints whose leg no longer exists. Adopt its
+      // version of the waypoints and record the key for *that* state, so the
+      // route is not flagged stale by our own adjustment.
+      const calculatedState: EditorState = { ...state, waypoints: result.draft.waypoints }
+      setState(calculatedState)
+      setCalculatedKey(JSON.stringify(buildDraft(calculatedState)))
+      setNotice(result.route.warnings.length ? result.route.warnings.join(' ') : 'Road route calculated.')
+    } catch (exception) {
+      setError((exception as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const payload = { ...draft, version: route?.version ?? undefined }
+      const saved = route && route.id
+        ? await api.updatePlannerRoute(route.id, payload)
+        : await api.createPlannerRoute(payload)
+      onSaved(saved)
+    } catch (exception) {
+      setError((exception as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const moveStop = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= state.stops.length) return
+    const stops = [...state.stops]
+    const [moved] = stops.splice(from, 1)
+    stops.splice(to, 0, moved)
+    update({ stops })
+  }
+
+  const addStop = (customer: Customer) => {
+    if (customer.latitude === null || customer.longitude === null) return
+    update({
+      stops: [
+        ...state.stops,
+        {
+          customerId: customer.id,
+          customerName: customer.customerName,
+          customerCode: customer.customerCode,
+          address: customer.formattedAddress || customer.address,
+          latitude: customer.latitude,
+          longitude: customer.longitude,
+        },
+      ],
+    })
+  }
+
+  const handleMapClick = (latitude: number, longitude: number) => {
+    if (clickMode === 'start' || clickMode === 'end') {
+      const point: EndpointState = {
+        kind: 'MAP_POINT',
+        customerId: null,
+        warehouseId: null,
+        label: `Map point ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+        latitude,
+        longitude,
+      }
+      update(clickMode === 'start' ? { start: point } : { end: point })
+      setClickMode('off')
+      return
+    }
+    if (clickMode === 'waypoint') {
+      const leg = legOptions[waypointLeg]
+      if (!leg) return
+      update({
+        waypoints: [
+          ...state.waypoints,
+          { fromRef: legs[leg.index], toRef: legs[leg.index + 1], latitude, longitude },
+        ],
+      })
+    }
+  }
+
+  const togglePick = (target: 'start' | 'end') => setClickMode((mode) => (mode === target ? 'off' : target))
+
+  const previewLegs = preview?.legs ?? []
+  const endpointStops = preview?.stops ?? []
+
+  return (
+    <div className="route-editor">
+      <div className="route-editor__header">
+        <h2>{route ? `Edit route ${route.routeCode ?? ''}`.trim() : 'Create new route'}</h2>
+        <div className="route-editor__actions">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      {insertion && (
+        <div className="alert alert--info" role="status">
+          <span aria-hidden="true">ℹ</span>
+          <div className="alert__body">
+            New customer will be inserted at stop {insertion.position}. Nothing is saved until you press Save Changes.
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="alert alert--error" role="alert">
+          <span aria-hidden="true">⚠</span>
+          <div className="alert__body">{error}</div>
+        </div>
+      )}
+      {notice && !error && (
+        <div className="alert alert--ok" role="status">
+          <span aria-hidden="true">✓</span>
+          <div className="alert__body">{notice}</div>
+        </div>
+      )}
+
+      <div className="route-editor__grid">
+        <div className="route-editor__form">
+          <div className="field">
+            <label htmlFor="route-name">Route name</label>
+            <input
+              id="route-name"
+              className="input"
+              value={state.name}
+              maxLength={255}
+              onChange={(event) => update({ name: event.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="route-description">Description</label>
+            <textarea
+              id="route-description"
+              className="input"
+              rows={2}
+              maxLength={2000}
+              value={state.description}
+              onChange={(event) => update({ description: event.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="route-type">Route type</label>
+            <select
+              id="route-type"
+              className="input"
+              value={state.routeType}
+              onChange={(event) => update({ routeType: event.target.value })}
+            >
+              <option value="CUSTOMER_ROUTE">Customer route</option>
+              <option value="SERVICE_VISIT">Service visit</option>
+              <option value="CUSTOM">Custom</option>
+            </select>
+          </div>
+
+          <EndpointPicker
+            title="Start point"
+            value={state.start}
+            onChange={(start) => update({ start })}
+            warehouses={warehouses}
+            mapPickActive={clickMode === 'start'}
+            onToggleMapPick={() => togglePick('start')}
+          />
+          <EndpointPicker
+            title="End point"
+            value={state.end}
+            onChange={(end) => update({ end })}
+            warehouses={warehouses}
+            mapPickActive={clickMode === 'end'}
+            onToggleMapPick={() => togglePick('end')}
+          />
+
+          <fieldset className="route-stops">
+            <legend>Customer stops ({state.stops.length})</legend>
+            <p className="subtle">Drag a row, or use the arrows, to change the visiting order.</p>
+            <ol className="route-stops__list">
+              {state.stops.map((stop, index) => (
+                <li
+                  key={stop.customerId}
+                  className={`route-stops__item${dragIndex === index ? ' route-stops__item--dragging' : ''}`}
+                  draggable
+                  onDragStart={() => setDragIndex(index)}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    if (dragIndex !== null) moveStop(dragIndex, index)
+                    setDragIndex(null)
+                  }}
+                  onDragEnd={() => setDragIndex(null)}
+                >
+                  <span className="route-stops__badge">{index + 1}</span>
+                  <span className="route-stops__name">
+                    {stop.customerName}
+                    <span className="subtle"> {stop.customerCode ?? ''}</span>
+                  </span>
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => moveStop(index, index - 1)} aria-label={`Move ${stop.customerName} up`}>↑</button>
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => moveStop(index, index + 1)} aria-label={`Move ${stop.customerName} down`}>↓</button>
+                  <button
+                    type="button"
+                    className="btn btn--danger btn--sm"
+                    onClick={() => update({ stops: state.stops.filter((s) => s.customerId !== stop.customerId) })}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <CustomerSearch
+              placeholder="Add a customer stop"
+              excludeIds={state.stops.map((s) => s.customerId)}
+              onSelect={addStop}
+            />
+          </fieldset>
+
+          <fieldset className="route-waypoints">
+            <legend>Road waypoints ({state.waypoints.length})</legend>
+            <p className="subtle">Click the map to shape the road between two points. Waypoints are kept while their leg exists.</p>
+            {legOptions.length > 0 && (
+              <div className="route-endpoint__row">
+                <select
+                  className="input"
+                  value={waypointLeg}
+                  onChange={(event) => setWaypointLeg(Number(event.target.value))}
+                  aria-label="Leg for the next waypoint"
+                >
+                  {legOptions.map((leg) => (
+                    <option key={leg.index} value={leg.index}>
+                      {leg.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={`btn btn--sm ${clickMode === 'waypoint' ? 'btn--danger' : 'btn--secondary'}`}
+                  onClick={() => setClickMode((mode) => (mode === 'waypoint' ? 'off' : 'waypoint'))}
+                >
+                  {clickMode === 'waypoint' ? 'Stop adding waypoints' : 'Add waypoints on map'}
+                </button>
+              </div>
+            )}
+            <ul className="route-waypoints__list">
+              {state.waypoints.map((wp, index) => (
+                <li key={`${wp.fromRef}-${index}`}>
+                  <span>
+                    {labelOfRef(state, wp.fromRef)} → {labelOfRef(state, wp.toRef)}{' '}
+                    <span className="subtle">({wp.latitude.toFixed(5)}, {wp.longitude.toFixed(5)})</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={() => update({ waypoints: state.waypoints.filter((_, i) => i !== index) })}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+
+          <div className="route-editor__calc">
+            <button type="button" className="btn btn--secondary" disabled={busy || !readyToCalculate} onClick={() => void calculate()}>
+              {busy ? 'Working…' : 'Calculate road route'}
+            </button>
+            {stale && (
+              <span className="field__error">The route changed since it was calculated. Recalculate before saving.</span>
+            )}
+          </div>
+
+          <div className="route-editor__save">
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || stale || !preview || !readyToCalculate}
+              onClick={() => void save()}
+            >
+              {route ? 'Save Changes' : 'Save Route'}
+            </button>
+            <span className="subtle">
+              {preview ? 'Saves the calculated route. The server recalculates it again on save.' : 'Calculate the road route to enable saving.'}
+            </span>
+          </div>
+        </div>
+
+        <div className="route-editor__side">
+          <div className="metrics">
+            <div className="metric">
+              <div className="metric__label">Road distance</div>
+              <div className="metric__value">{preview ? `${preview.totalDistanceKm.toFixed(2)} km` : '—'}</div>
+            </div>
+            <div className="metric">
+              <div className="metric__label">Estimated time</div>
+              <div className="metric__value">{preview ? `${preview.estimatedDurationMinutes} min` : '—'}</div>
+            </div>
+            <div className="metric">
+              <div className="metric__label">Stops</div>
+              <div className="metric__value">{state.stops.length}</div>
+            </div>
+          </div>
+
+          <RoutePlannerMap
+            routes={enabledRoutes.filter((r) => r.id !== route?.id)}
+            highlightedRouteId={null}
+            editing={preview}
+            waypoints={state.waypoints}
+            candidate={candidate}
+            clickMode={clickMode}
+            onMapClick={handleMapClick}
+            height={440}
+          />
+
+          {preview && (
+            <div className="route-legs">
+              <div className="route-legs__title">Legs in visiting order</div>
+              <ol>
+                {previewLegs.map((leg, index) => (
+                  <li key={`${leg.fromRef}-${leg.toRef}-${index}`}>
+                    {preview.legs.length > 0 && (
+                      <>
+                        <span>
+                          {index === 0
+                            ? preview.start.label
+                            : endpointStops[index - 1]?.customerName ?? 'Stop'}
+                          {' → '}
+                          {index === previewLegs.length - 1
+                            ? preview.end.label
+                            : endpointStops[index]?.customerName ?? 'Stop'}
+                        </span>
+                        <span className="subtle">
+                          {' '}
+                          {formatKm(leg.distanceMeters)} · {formatMinutes(leg.durationSeconds)}
+                        </span>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ol>
+              <div className="subtle">Total {formatKm(preview.totalDistanceMeters)} · {formatMinutes(preview.totalDurationSeconds)}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Build the editor state from a calculated preview returned by the insertion-preview endpoint. */
+function stateFromRouteDraft(preview: RoutePreview): EditorState {
+  const route = preview.route
+  return {
+    name: preview.draft.routeName,
+    description: preview.draft.description ?? '',
+    routeType: preview.draft.routeType,
+    start: endpointFromRoute(route.start),
+    end: endpointFromRoute(route.end),
+    stops: route.stops.map((s) => ({
+      customerId: s.customerId,
+      customerName: s.customerName,
+      customerCode: s.customerCode,
+      address: s.address,
+      latitude: s.latitude,
+      longitude: s.longitude,
+    })),
+    waypoints: preview.draft.waypoints.map((w) => ({ ...w })),
+  }
+}
