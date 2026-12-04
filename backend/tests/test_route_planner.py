@@ -38,6 +38,7 @@ class FakeORS:
     """Road distance = 1.3 x straight line. Durations at 10 m/s."""
 
     name = "fake-ors"
+    configured = True
 
     def __init__(self) -> None:
         self.directions_calls = 0
@@ -604,3 +605,13 @@ async def test_planner_client_is_isolated_from_serviceability_provider():
     assert planner is not get_routing_provider()
     assert planner.name == "openrouteservice"
     assert get_routing_provider().name != "openrouteservice"
+
+
+@pytest.mark.asyncio
+async def test_status_reports_whether_road_routing_is_configured(client, ops_user):
+    ok = await client.get("/api/v1/route-planner/status", headers=auth_headers(ops_user))
+    assert ok.json() == {"roadRoutingConfigured": True}
+
+    set_openrouteservice(OpenRouteServiceClient(api_key=""))
+    missing = await client.get("/api/v1/route-planner/status", headers=auth_headers(ops_user))
+    assert missing.json() == {"roadRoutingConfigured": False}

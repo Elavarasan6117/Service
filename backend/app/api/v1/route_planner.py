@@ -41,6 +41,7 @@ from app.schemas.route_planner import (
     WaypointOut,
 )
 from app.schemas.route_planner import EndpointIn, StopIn, WaypointIn
+from app.providers.openrouteservice import get_openrouteservice
 from app.services.route_planner import (
     DraftSpec,
     EndpointSpec,
@@ -187,6 +188,12 @@ def _rules(values: dict[str, int]) -> RouteRulesOut:
 # ----------------------------------------------------------------------
 # Reads
 # ----------------------------------------------------------------------
+
+
+@router.get("/status")
+async def planner_status(user: User = Depends(require(Permission.VIEW))) -> dict[str, bool]:
+    """Whether road routing is configured, so the editor can explain a setup gap before a save fails."""
+    return {"roadRoutingConfigured": get_openrouteservice().configured}
 
 
 @router.get("/routes/summary", response_model=RouteSummaryOut)

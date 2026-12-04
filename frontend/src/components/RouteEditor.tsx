@@ -21,6 +21,8 @@ import { RoutePlannerMap, type CandidatePoint } from './RoutePlannerMap'
 
 interface EndpointState {
   kind: RouteEndpointKind
+  /** For ADDRESS: true when typed by the user, false when chosen from search. */
+  manual: boolean
   customerId: string | null
   warehouseId: string | null
   label: string
@@ -49,6 +51,7 @@ interface EditorState {
 
 const EMPTY_ENDPOINT: EndpointState = {
   kind: 'CUSTOMER',
+  manual: false,
   customerId: null,
   warehouseId: null,
   label: '',
@@ -59,6 +62,7 @@ const EMPTY_ENDPOINT: EndpointState = {
 function endpointFromRoute(endpoint: PlannedRouteEndpoint): EndpointState {
   return {
     kind: endpoint.kind,
+    manual: endpoint.kind === 'ADDRESS',
     customerId: endpoint.customerId,
     warehouseId: endpoint.warehouseId,
     label: endpoint.label,
@@ -307,6 +311,108 @@ function AddressSearch({ onSelect }: { onSelect: (label: string, latitude: numbe
   )
 }
 
+function ManualAddress({ value, onChange }: { value: EndpointState; onChange: (next: EndpointState) => void }) {
+  const [text, setText] = useState(value.label)
+  const [lat, setLat] = useState(value.latitude === null ? '' : String(value.latitude))
+  const [lng, setLng] = useState(value.longitude === null ? '' : String(value.longitude))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [found, setFound] = useState<string | null>(null)
+
+  const commit = (label: string, latText: string, lngText: string) => {
+    const latitude = Number(latText)
+    const longitude = Number(lngText)
+    const valid =
+      latText.trim() !== '' && lngText.trim() !== '' &&
+      Number.isFinite(latitude) && Number.isFinite(longitude) &&
+      Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+    onChange({
+      kind: 'ADDRESS',
+      manual: true,
+      customerId: null,
+      warehouseId: null,
+      label: label.trim(),
+      latitude: valid ? latitude : null,
+      longitude: valid ? longitude : null,
+    })
+  }
+
+  const lookup = async () => {
+    if (!text.trim()) {
+      setError('Type the address first.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setFound(null)
+    try {
+      const result = await api.geocode(text.trim())
+      setLat(String(result.latitude))
+      setLng(String(result.longitude))
+      setFound(result.formattedAddress)
+      commit(text, String(result.latitude), String(result.longitude))
+    } catch (exception) {
+      setError((exception as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="route-manual">
+      <label className="route-manual__field">
+        Address
+        <textarea
+          className="input"
+          rows={2}
+          value={text}
+          placeholder="e.g. 12, Anna Salai, Chennai 600002"
+          onChange={(event) => {
+            setText(event.target.value)
+            commit(event.target.value, lat, lng)
+          }}
+        />
+      </label>
+      <div className="route-manual__coords">
+        <label className="route-manual__field">
+          Latitude
+          <input
+            className="input"
+            inputMode="decimal"
+            value={lat}
+            placeholder="13.0827"
+            onChange={(event) => {
+              setLat(event.target.value)
+              commit(text, event.target.value, lng)
+            }}
+          />
+        </label>
+        <label className="route-manual__field">
+          Longitude
+          <input
+            className="input"
+            inputMode="decimal"
+            value={lng}
+            placeholder="80.2707"
+            onChange={(event) => {
+              setLng(event.target.value)
+              commit(text, lat, event.target.value)
+            }}
+          />
+        </label>
+      </div>
+      <div className="route-manual__actions">
+        <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void lookup()}>
+          {busy ? 'Looking up…' : 'Find coordinates from address'}
+        </button>
+        <span className="subtle">Or type the latitude and longitude yourself.</span>
+      </div>
+      {found && <div className="subtle">Found: {found}</div>}
+      {error && <div className="field__error">{error}</div>}
+    </div>
+  )
+}
+
 function EndpointPicker({
   title,
   value,
@@ -322,21 +428,27 @@ function EndpointPicker({
   mapPickActive: boolean
   onToggleMapPick: () => void
 }) {
-  const setKind = (kind: RouteEndpointKind) => onChange({ ...EMPTY_ENDPOINT, kind })
+  const selectedType = value.kind === 'ADDRESS' ? (value.manual ? 'MANUAL' : 'ADDRESS') : value.kind
+  const chooseType = (choice: string) => {
+    if (choice === 'MANUAL') onChange({ ...EMPTY_ENDPOINT, kind: 'ADDRESS', manual: true })
+    else if (choice === 'ADDRESS') onChange({ ...EMPTY_ENDPOINT, kind: 'ADDRESS', manual: false })
+    else onChange({ ...EMPTY_ENDPOINT, kind: choice as RouteEndpointKind })
+  }
   return (
     <fieldset className="route-endpoint">
       <legend>{title}</legend>
       <div className="route-endpoint__row">
         <select
           className="input"
-          value={value.kind}
-          onChange={(event) => setKind(event.target.value as RouteEndpointKind)}
+          value={selectedType}
+          onChange={(event) => chooseType(event.target.value)}
           aria-label={`${title} type`}
         >
           <option value="CUSTOMER">Existing customer</option>
           <option value="WAREHOUSE">Warehouse</option>
           <option value="MAP_POINT">Map point</option>
-          <option value="ADDRESS">Address search</option>
+          <option value="MANUAL">Type address manually</option>
+          <option value="ADDRESS">Search address (Google)</option>
         </select>
         <span className="route-endpoint__current">{endpointSummary(value)}</span>
       </div>
@@ -347,6 +459,7 @@ function EndpointPicker({
           onSelect={(customer) =>
             onChange({
               kind: 'CUSTOMER',
+              manual: false,
               customerId: customer.id,
               warehouseId: null,
               label: customer.customerName,
@@ -366,6 +479,7 @@ function EndpointPicker({
             if (!warehouse) return
             onChange({
               kind: 'WAREHOUSE',
+              manual: false,
               customerId: null,
               warehouseId: warehouse.id,
               label: warehouse.warehouseName,
@@ -392,10 +506,11 @@ function EndpointPicker({
         </button>
       )}
 
-      {value.kind === 'ADDRESS' && (
+      {value.kind === 'ADDRESS' && value.manual && <ManualAddress value={value} onChange={onChange} />}
+      {value.kind === 'ADDRESS' && !value.manual && (
         <AddressSearch
           onSelect={(label, latitude, longitude) =>
-            onChange({ kind: 'ADDRESS', customerId: null, warehouseId: null, label, latitude, longitude })
+            onChange({ kind: 'ADDRESS', manual: false, customerId: null, warehouseId: null, label, latitude, longitude })
           }
         />
       )}
@@ -447,6 +562,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [routingReady, setRoutingReady] = useState<boolean | null>(null)
   const [notice, setNotice] = useState<string | null>(insertion ? 'Suggested insertion loaded. Review the route, then save to apply it.' : null)
 
   // The last calculated preview and the draft it was calculated from. Save is
@@ -461,6 +577,10 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
   useEffect(() => {
     let active = true
     api.listWarehouses().then((list) => active && setWarehouses(list)).catch(() => undefined)
+    api
+      .plannerStatus()
+      .then((status) => active && setRoutingReady(status.roadRoutingConfigured))
+      .catch(() => active && setRoutingReady(null))
     return () => {
       active = false
     }
@@ -547,6 +667,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
     if (clickMode === 'start' || clickMode === 'end') {
       const point: EndpointState = {
         kind: 'MAP_POINT',
+        manual: false,
         customerId: null,
         warehouseId: null,
         label: `Map point ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
@@ -585,6 +706,16 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
         </div>
       </div>
 
+      {routingReady === false && (
+        <div className="alert alert--warn" role="alert">
+          <span aria-hidden="true">⚠</span>
+          <div className="alert__body">
+            <strong>Road routing is not set up.</strong> Add <code>ORS_API_KEY</code> to the backend
+            environment (backend/.env locally, or the Render dashboard), then restart the backend.
+            Routes cannot be calculated or saved until then.
+          </div>
+        </div>
+      )}
       {insertion && (
         <div className="alert alert--info" role="status">
           <span aria-hidden="true">ℹ</span>
@@ -748,7 +879,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
           </fieldset>
 
           <div className="route-editor__calc">
-            <button type="button" className="btn btn--secondary" disabled={busy || !readyToCalculate} onClick={() => void calculate()}>
+            <button type="button" className="btn btn--secondary" disabled={busy || !readyToCalculate || routingReady === false} onClick={() => void calculate()}>
               {busy ? 'Working…' : 'Calculate road route'}
             </button>
             {stale && (
@@ -760,7 +891,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
             <button
               type="button"
               className="btn"
-              disabled={busy || stale || !preview || !readyToCalculate}
+              disabled={busy || stale || !preview || !readyToCalculate || routingReady === false}
               onClick={() => void save()}
             >
               {route ? 'Save Changes' : 'Save Route'}

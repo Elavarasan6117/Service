@@ -719,3 +719,9 @@ table.data tbody tr:last-child td { border-bottom: none; }
   min-width: 0;
 }
 .input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+.route-manual { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.route-manual__field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-muted); }
+.route-manual__coords { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.route-manual__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+

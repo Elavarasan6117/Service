@@ -390,6 +390,9 @@ export const api = {
   listPlannerRoutes: (params: Record<string, string | number | undefined> = {}) =>
     request<PlannedRouteListPage>(`/route-planner/routes${qs(params)}`),
 
+  plannerStatus: () =>
+    request<{ roadRoutingConfigured: boolean }>('/route-planner/status'),
+
   listEnabledPlannerRoutes: () =>
     request<PlannedRoute[]>('/route-planner/routes/enabled'),
 
