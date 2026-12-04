@@ -178,7 +178,7 @@ class OpenRouteServiceClient:
     async def _post_cached(self, path: str, body: dict[str, Any]) -> Any:
         if not self.configured:
             raise RoutePlannerProviderError(
-                "OpenRouteService is not configured. Set ORS_API_KEY in the backend environment.",
+                "OpenRouteService is not configured. Add ORS_API_KEY=<your key> to backend/.env (or the project .env, or the Render environment) and restart the backend.",
                 code="ROUTE_PROVIDER_NOT_CONFIGURED",
             )
         key = path + "|" + json.dumps(body, sort_keys=True, separators=(",", ":"))

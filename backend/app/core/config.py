@@ -25,7 +25,10 @@ Environment = Literal["development", "qa", "uat", "production"]
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # backend/.env for local runs; the project-root .env (used by Docker Compose)
+        # is also read so a key placed there is not silently ignored. Later files win,
+        # so backend/.env overrides the root file.
+        env_file=("../.env", ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -112,7 +115,7 @@ class Settings(BaseSettings):
     # using ROUTING_PROVIDER, so a missing or exhausted ORS key never changes
     # an AVAILABLE / NOT_AVAILABLE result.
     ORS_API_KEY: str = ""
-    ORS_BASE_URL: str = "https://api.openrouteservice.org"
+    ORS_BASE_URL: str = "https://api.heigit.org/openrouteservice"
     ROUTE_PLANNER_CACHE_TTL_SECONDS: int = 86400
 
     PROVIDER_TIMEOUT_SECONDS: float = 8.0
