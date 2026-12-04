@@ -175,26 +175,28 @@ export function CustomerSearch({
 }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Customer[]>([])
-  const [busy, setBusy] = useState(false)
+  const [total, setTotal] = useState<number | null>(null)
+  const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const debounced = useDebounced(query.trim())
 
+  // Customers load as soon as the editor opens, so the list is visible without any click.
+  // Typing narrows it on the server.
   useEffect(() => {
-    if (debounced.length < 2) {
-      setResults([])
-      return
-    }
     let active = true
     setBusy(true)
     api
-      .listCustomers({ q: debounced, page_size: 8 })
+      .listCustomers({ q: debounced || undefined, page_size: 100 })
       .then((page) => {
-        if (active) {
-          setResults(page.items)
-          setError(null)
-        }
+        if (!active) return
+        setResults(page.items)
+        setTotal(page.meta.total)
+        setError(null)
       })
-      .catch((exception: Error) => active && setError(exception.message))
+      .catch((exception: Error) => {
+        if (!active) return
+        setError(`Could not load customers: ${exception.message}`)
+      })
       .finally(() => active && setBusy(false))
     return () => {
       active = false
@@ -211,8 +213,21 @@ export function CustomerSearch({
         placeholder={placeholder}
         aria-label={placeholder}
       />
-      {busy && <span className="subtle">Searching…</span>}
+      <div className="subtle">
+        {busy
+          ? 'Loading customers…'
+          : total !== null
+            ? `${total} customer${total === 1 ? '' : 's'} in the database${total > results.length ? ` · showing the first ${results.length}, type to narrow` : ''}`
+            : ''}
+      </div>
       {error && <div className="field__error">{error}</div>}
+      {!busy && !error && results.length === 0 && (
+        <div className="subtle route-search__empty">
+          {debounced
+            ? `No customer matches "${debounced}".`
+            : 'No customers exist yet. Create customers on the Dashboard first, then they appear here.'}
+        </div>
+      )}
       {results.length > 0 && (
         <ul className="route-search__results" role="listbox">
           {results.map((customer) => {
@@ -227,7 +242,6 @@ export function CustomerSearch({
                   onClick={() => {
                     onSelect(customer)
                     setQuery('')
-                    setResults([])
                   }}
                 >
                   <strong>{customer.customerName}</strong>
@@ -489,7 +503,7 @@ function EndpointPicker({
           }}
           aria-label={`${title} warehouse`}
         >
-          <option value="">Choose a warehouse…</option>
+          <option value="">{warehouses.length ? 'Choose a warehouse…' : 'No warehouses found'}</option>
           {warehouses
             .filter((w) => w.status === 'ACTIVE')
             .map((w) => (
@@ -576,7 +590,10 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
 
   useEffect(() => {
     let active = true
-    api.listWarehouses().then((list) => active && setWarehouses(list)).catch(() => undefined)
+    api
+      .listWarehouses()
+      .then((list) => active && setWarehouses(list))
+      .catch((exception: Error) => active && setError(`Could not load warehouses: ${exception.message}`))
     api
       .plannerStatus()
       .then((status) => active && setRoutingReady(status.roadRoutingConfigured))
@@ -691,6 +708,21 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
   }
 
   const togglePick = (target: 'start' | 'end') => setClickMode((mode) => (mode === target ? 'off' : target))
+
+  const draftPoints = [
+    ...(endpointReady(state.start) && state.start.latitude !== null && state.start.longitude !== null
+      ? [{ latitude: state.start.latitude, longitude: state.start.longitude, label: 'S', kind: 'start' as const }]
+      : []),
+    ...state.stops.map((s, index) => ({
+      latitude: s.latitude,
+      longitude: s.longitude,
+      label: String(index + 1),
+      kind: 'stop' as const,
+    })),
+    ...(endpointReady(state.end) && state.end.latitude !== null && state.end.longitude !== null
+      ? [{ latitude: state.end.latitude, longitude: state.end.longitude, label: 'E', kind: 'end' as const }]
+      : []),
+  ]
 
   const previewLegs = preview?.legs ?? []
   const endpointStops = preview?.stops ?? []
@@ -922,6 +954,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
             routes={enabledRoutes.filter((r) => r.id !== route?.id)}
             highlightedRouteId={null}
             editing={preview}
+            draftPoints={preview ? [] : draftPoints}
             waypoints={state.waypoints}
             candidate={candidate}
             clickMode={clickMode}

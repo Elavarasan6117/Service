@@ -724,4 +724,6 @@ table.data tbody tr:last-child td { border-bottom: none; }
 .route-manual__field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-muted); }
 .route-manual__coords { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .route-manual__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.route-search__empty { padding: 4px 2px; }
+.route-search__results { max-height: 220px; }
 

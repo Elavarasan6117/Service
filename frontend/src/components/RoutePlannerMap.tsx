@@ -23,6 +23,8 @@ interface Props {
   /** Manually placed road shaping points for the route being edited. */
   waypoints?: RouteWaypointDraft[]
   candidate?: CandidatePoint | null
+  /** Points chosen in the editor before a road route is calculated. */
+  draftPoints?: { latitude: number; longitude: number; label: string; kind: 'start' | 'stop' | 'end' }[]
   /** When set, map clicks call onMapClick instead of doing nothing. */
   clickMode?: 'off' | 'waypoint' | 'start' | 'end' | 'candidate'
   onMapClick?: (latitude: number, longitude: number) => void
@@ -37,6 +39,7 @@ export function RoutePlannerMap({
   editing = null,
   waypoints = [],
   candidate = null,
+  draftPoints = [],
   clickMode = 'off',
   onMapClick,
   height = 460,
@@ -172,6 +175,13 @@ export function RoutePlannerMap({
     }
 
     // Road waypoints are small amber dots: they shape the road but are not stops.
+    for (const point of draftPoints) {
+      extend(point.latitude, point.longitude)
+      const colour = point.kind === 'start' ? '#15803d' : point.kind === 'end' ? '#b91c1c' : '#0f172a'
+      next.push(numberedMarker({ lat: point.latitude, lng: point.longitude }, point.label, colour,
+        point.kind === 'stop' ? `Stop ${point.label}` : point.kind === 'start' ? 'Start' : 'End', 23))
+    }
+
     for (const waypoint of waypoints) {
       next.push(new google.Marker({
         map,
@@ -198,7 +208,7 @@ export function RoutePlannerMap({
     if (hasBounds) {
       map.fitBounds(bounds, 48)
     }
-  }, [ready, routes, highlightedRouteId, editing, waypoints, candidate])
+  }, [ready, routes, highlightedRouteId, editing, waypoints, candidate, draftPoints])
 
   return (
     <div className="route-map">

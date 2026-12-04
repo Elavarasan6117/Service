@@ -615,3 +615,16 @@ async def test_status_reports_whether_road_routing_is_configured(client, ops_use
     set_openrouteservice(OpenRouteServiceClient(api_key=""))
     missing = await client.get("/api/v1/route-planner/status", headers=auth_headers(ops_user))
     assert missing.json() == {"roadRoutingConfigured": False}
+
+
+@pytest.mark.asyncio
+async def test_pickers_receive_existing_customers_and_warehouses(client, ops_user, customers, warehouse):
+    # The editor's customer picker calls GET /customers and its warehouse picker calls GET /warehouses.
+    customer_list = await client.get("/api/v1/customers?page_size=25", headers=auth_headers(ops_user))
+    assert customer_list.status_code == 200, customer_list.text
+    names = {c["customerName"] for c in customer_list.json()["items"]}
+    assert {"Alpha Foods", "Bravo Stores", "Charlie Mart"} <= names
+
+    warehouse_list = await client.get("/api/v1/warehouses", headers=auth_headers(ops_user))
+    assert warehouse_list.status_code == 200, warehouse_list.text
+    assert any(w["warehouseName"] == "Test Warehouse" and w["status"] == "ACTIVE" for w in warehouse_list.json())
