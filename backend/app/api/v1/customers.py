@@ -4,7 +4,7 @@ import math
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Body, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy import func, or_, select
 
 from app.api.deps import (
@@ -16,8 +16,10 @@ from app.api.deps import (
 from app.api.v1.mappers import outcome_to_response
 from app.core.config import settings
 from app.core.enums import Permission, ServiceStatus
-from app.core.errors import NotFoundError
+from app.core.errors import AppError, NotFoundError
+from app.core.logging import get_logger
 from app.models.customer import Customer
+from app.models.route_planner import PlannedRoute, PlannedRouteStop
 from app.models.serviceability_check import ServiceabilityCheck
 from app.schemas.common import Page, PageMeta
 from app.models.user import User
@@ -31,6 +33,13 @@ from app.schemas.customer import (
 )
 
 router = APIRouter(prefix="/customers", tags=["customers"])
+logger = get_logger(__name__)
+
+
+class CustomerInUseError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    code = "CUSTOMER_IN_USE"
+    message = "This customer is on a planned route. Remove them from the route before deleting."
 
 
 @router.post(
@@ -282,3 +291,42 @@ async def get_latest_serviceability(
         calculated_at=check.response_timestamp,
         duration_ms=check.duration_ms,
     )
+
+
+@router.delete("/{customer_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_customer(
+    customer_id: uuid.UUID,
+    session: DbSession,
+    user: User = Depends(require(Permission.CUSTOMER_DELETE)),
+) -> Response:
+    """Permanently delete a customer. Admin only.
+
+    Refused while the customer is a stop or an endpoint of a planned route, so no
+    saved route is silently changed. Serviceability checks keep their decision data;
+    their link to the customer is cleared by the database, as the audit design intends.
+    """
+    customer = await session.get(Customer, customer_id)
+    if customer is None:
+        raise NotFoundError("Customer not found.")
+    on_route = (
+        await session.execute(
+            select(PlannedRoute.route_code)
+            .join(PlannedRouteStop, PlannedRouteStop.route_id == PlannedRoute.id)
+            .where(PlannedRouteStop.customer_id == customer_id)
+            .limit(1)
+        )
+    ).first()
+    as_endpoint = (
+        await session.execute(
+            select(PlannedRoute.route_code)
+            .where(or_(PlannedRoute.start_customer_id == customer_id, PlannedRoute.end_customer_id == customer_id))
+            .limit(1)
+        )
+    ).first()
+    if on_route or as_endpoint:
+        raise CustomerInUseError()
+    code = customer.customer_code
+    await session.delete(customer)
+    await session.commit()
+    logger.info("customer_deleted", customer_code=code, actor=user.username)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

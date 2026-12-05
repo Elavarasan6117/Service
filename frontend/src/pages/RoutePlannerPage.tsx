@@ -17,6 +17,8 @@ import type {
 interface Props {
   canWrite: boolean
   canDelete: boolean
+  /** Admins only. Passed to the editor's customer pickers. */
+  canDeleteCustomers?: boolean
 }
 
 type EditorState = { route: PlannedRoute | null; insertion?: InsertionContext | null } | null
@@ -37,7 +39,7 @@ function errorText(exception: unknown): string {
   return (exception as Error).message || 'Something went wrong.'
 }
 
-export function RoutePlannerPage({ canWrite, canDelete }: Props) {
+export function RoutePlannerPage({ canWrite, canDelete, canDeleteCustomers = false }: Props) {
   const [summary, setSummary] = useState<PlannedRouteSummary | null>(null)
   const [list, setList] = useState<PlannedRouteListPage | null>(null)
   const [enabledRoutes, setEnabledRoutes] = useState<PlannedRoute[]>([])
@@ -278,6 +280,7 @@ export function RoutePlannerPage({ canWrite, canDelete }: Props) {
             route={editor.route}
             insertion={editor.insertion ?? null}
             enabledRoutes={enabledRoutes}
+            canDeleteCustomers={canDeleteCustomers}
             candidate={editor.insertion ? candidate : null}
             onClose={() => setEditor(null)}
             onSaved={(saved) => {

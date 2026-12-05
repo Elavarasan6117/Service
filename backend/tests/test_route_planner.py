@@ -736,3 +736,25 @@ async def test_connection_preview_reports_no_connection_for_far_points(client, o
                               headers=auth_headers(ops_user))).json()
     assert body["previews"] == []
     assert body["message"] == "No suitable connection found with existing enabled routes."
+
+
+@pytest.mark.asyncio
+async def test_admin_can_delete_an_unused_customer_and_others_cannot(client, admin_user, ops_user, session, customers):
+    target = customers["FAR"]
+    forbidden = await client.delete(f"/api/v1/customers/{target.id}", headers=auth_headers(ops_user))
+    assert forbidden.status_code == 403
+
+    deleted = await client.delete(f"/api/v1/customers/{target.id}", headers=auth_headers(admin_user))
+    assert deleted.status_code == 204, deleted.text
+    gone = await client.get(f"/api/v1/customers/{target.id}", headers=auth_headers(admin_user))
+    assert gone.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_customer_on_a_route_cannot_be_deleted(client, admin_user, ops_user, customers, warehouse):
+    await _enabled_route(client, ops_user, customers, warehouse)
+    response = await client.delete(f"/api/v1/customers/{customers['B'].id}", headers=auth_headers(admin_user))
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CUSTOMER_IN_USE"
+    still_there = await client.get(f"/api/v1/customers/{customers['B'].id}", headers=auth_headers(admin_user))
+    assert still_there.status_code == 200

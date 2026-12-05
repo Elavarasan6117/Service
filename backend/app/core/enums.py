@@ -133,6 +133,7 @@ class Permission(StrEnum):
     AUDIT_DELETE = "AUDIT_DELETE"
     ROUTE_PLAN_WRITE = "ROUTE_PLAN_WRITE"
     ROUTE_PLAN_DELETE = "ROUTE_PLAN_DELETE"
+    CUSTOMER_DELETE = "CUSTOMER_DELETE"
 
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {

@@ -212,6 +212,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  deleteCustomer: (id: string) => request<void>(`/customers/${id}`, { method: 'DELETE' }),
+
   listCustomers: (params: Record<string, string | number | undefined> = {}) =>
     request<Page<Customer>>(`/customers${qs(params)}`),
 

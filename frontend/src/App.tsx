@@ -123,6 +123,7 @@ export default function App() {
             <RoutePlannerPage
               canWrite={can('ROUTE_PLAN_WRITE')}
               canDelete={can('ROUTE_PLAN_DELETE')}
+              canDeleteCustomers={can('CUSTOMER_DELETE')}
             />
           }
         />
@@ -132,6 +133,7 @@ export default function App() {
             <RoutePlannerPage
               canWrite={can('ROUTE_PLAN_WRITE')}
               canDelete={can('ROUTE_PLAN_DELETE')}
+              canDeleteCustomers={can('CUSTOMER_DELETE')}
             />
           }
         />

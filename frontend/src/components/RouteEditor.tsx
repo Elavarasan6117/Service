@@ -183,10 +183,13 @@ export function CustomerSearch({
   placeholder = 'Search customers by name, code or address',
   onSelect,
   excludeIds = [],
+  allowDelete = false,
 }: {
   placeholder?: string
   onSelect: (customer: Customer) => void
   excludeIds?: string[]
+  /** Admins only: shows a Delete button beside each customer. */
+  allowDelete?: boolean
 }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Customer[]>([])
@@ -217,6 +220,18 @@ export function CustomerSearch({
       active = false
     }
   }, [debounced])
+
+  const removeCustomer = async (customer: Customer) => {
+    if (!window.confirm(`Delete customer "${customer.customerName}" (${customer.customerCode})? This cannot be undone.`)) return
+    try {
+      await api.deleteCustomer(customer.id)
+      setResults((current) => current.filter((c) => c.id !== customer.id))
+      setTotal((current) => (current === null ? current : current - 1))
+      setError(null)
+    } catch (exception) {
+      setError(`Could not delete ${customer.customerName}: ${(exception as Error).message}`)
+    }
+  }
 
   return (
     <div className="route-search">
@@ -249,7 +264,7 @@ export function CustomerSearch({
             const hasCoordinates = customer.latitude !== null && customer.longitude !== null
             const excluded = excludeIds.includes(customer.id)
             return (
-              <li key={customer.id}>
+              <li key={customer.id} className="route-search__row">
                 <button
                   type="button"
                   className="route-search__option"
@@ -269,6 +284,15 @@ export function CustomerSearch({
                         : 'No map coordinates — cannot be routed'}
                   </div>
                 </button>
+                {allowDelete && (
+                  <button
+                    type="button"
+                    className="btn btn--danger btn--sm route-search__delete"
+                    onClick={() => void removeCustomer(customer)}
+                  >
+                    Delete
+                  </button>
+                )}
               </li>
             )
           })}
@@ -493,6 +517,7 @@ function EndpointPicker({
   onChange,
   warehouses,
   serviceLocations,
+  canDeleteCustomers,
   mapPickActive,
   onToggleMapPick,
 }: {
@@ -501,6 +526,7 @@ function EndpointPicker({
   onChange: (next: EndpointState) => void
   warehouses: Warehouse[]
   serviceLocations: ServiceLocation[]
+  canDeleteCustomers?: boolean
   mapPickActive: boolean
   onToggleMapPick: () => void
 }) {
@@ -532,6 +558,7 @@ function EndpointPicker({
 
       {value.kind === 'CUSTOMER' && (
         <CustomerSearch
+          allowDelete={canDeleteCustomers}
           placeholder="Search a customer for this point"
           onSelect={(customer) =>
             onChange({
@@ -628,6 +655,8 @@ export interface InsertionContext {
 interface Props {
   /** Route being edited, or null to create a new one. */
   route: PlannedRoute | null
+  /** Admins only: lets them delete customers from the pickers. */
+  canDeleteCustomers?: boolean
   /** Pre-filled from an accepted connection suggestion. Nothing is saved until the user saves. */
   insertion?: InsertionContext | null
   /** Enabled routes, drawn as context. The route being edited is excluded here. */
@@ -637,7 +666,15 @@ interface Props {
   onSaved: (route: PlannedRoute) => void
 }
 
-export function RouteEditor({ route, insertion = null, enabledRoutes, candidate = null, onClose, onSaved }: Props) {
+export function RouteEditor({
+  route,
+  insertion = null,
+  enabledRoutes,
+  candidate = null,
+  canDeleteCustomers = false,
+  onClose,
+  onSaved,
+}: Props) {
   const initialState = useMemo<EditorState>(() => {
     if (insertion) return stateFromRouteDraft(insertion.preview)
     if (route) return stateFromRoute(route)
@@ -942,6 +979,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
             onChange={(start) => update({ start })}
             warehouses={warehouses}
             serviceLocations={serviceLocations}
+            canDeleteCustomers={canDeleteCustomers}
             mapPickActive={clickMode === 'start'}
             onToggleMapPick={() => togglePick('start')}
           />
@@ -951,6 +989,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
             onChange={(end) => update({ end })}
             warehouses={warehouses}
             serviceLocations={serviceLocations}
+            canDeleteCustomers={canDeleteCustomers}
             mapPickActive={clickMode === 'end'}
             onToggleMapPick={() => togglePick('end')}
           />
@@ -994,6 +1033,7 @@ export function RouteEditor({ route, insertion = null, enabledRoutes, candidate 
             <CustomerSearch
               placeholder="Add a customer stop"
               excludeIds={state.stops.flatMap((s) => (s.customerId ? [s.customerId] : []))}
+              allowDelete={canDeleteCustomers}
               onSelect={addStop}
             />
             <p className="subtle route-stops__section">Existing service locations</p>
