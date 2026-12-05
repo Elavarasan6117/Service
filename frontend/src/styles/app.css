@@ -776,3 +776,7 @@ table.data tbody tr:last-child td { border-bottom: none; }
   .route-preview-actions .btn { flex: 1 1 auto; }
   .route-planner__pager { flex-wrap: wrap; }
 }
+
+/* Keep the map in view while the form is long (desktop and large tablet). */
+.route-editor__side { position: sticky; top: 12px; align-self: start; }
+@media (max-width: 1100px) { .route-editor__side { position: static; } }

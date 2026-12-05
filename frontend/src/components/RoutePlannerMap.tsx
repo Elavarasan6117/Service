@@ -78,6 +78,8 @@ export function RoutePlannerMap({
           mapTypeControl: false,
           streetViewControl: false,
           clickableIcons: false,
+          // The wheel scrolls the page; Ctrl+wheel zooms the map. Avoids a scrolling page getting trapped by the map.
+          gestureHandling: 'cooperative',
         })
         map.addListener('click', (event) => {
           const { mode, handler } = clickRef.current

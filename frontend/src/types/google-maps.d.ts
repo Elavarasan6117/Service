@@ -27,6 +27,8 @@ declare global {
       mapTypeControl?: boolean
       streetViewControl?: boolean
       clickableIcons?: boolean
+      /** 'cooperative': the wheel scrolls the page; Ctrl+wheel zooms the map. */
+      gestureHandling?: 'cooperative' | 'greedy' | 'auto' | 'none'
     }
 
     class Map {
