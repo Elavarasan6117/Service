@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy import select
@@ -21,7 +22,8 @@ from app.core.errors import NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.crm import service
 from app.crm.db import get_contacts_db
-from app.crm.models import Contact
+from app.crm.links import fetch_bytes
+from app.crm.models import Contact, ContactImportBatch
 from app.crm.parser import SheetData, read_spreadsheet
 
 logger = get_logger(__name__)
@@ -126,6 +128,107 @@ async def commit_import(
         rejected=result["rejected"],
     )
     return result
+
+
+def _guess_name(data: bytes) -> str:
+    # A link has no reliable file name. Choose by content: .xlsx files are zip archives.
+    return "linked.xlsx" if data.startswith(b"PK\x03\x04") else "linked.csv"
+
+
+@router.post("/imports/link/preview")
+async def preview_link(
+    user: ManageUser,
+    session: ContactsDb,
+    url: Annotated[str, Form()],
+    sheet: Annotated[str | None, Form()] = None,
+    mapping: Annotated[str | None, Form()] = None,
+) -> dict[str, Any]:
+    """Download a shared spreadsheet link and analyse it. Writes nothing."""
+    data = await fetch_bytes(url)
+    sheets = read_spreadsheet(_guess_name(data), data)
+    chosen, detected = _select_sheet(sheets, sheet)
+    resolved = _resolve_mapping(chosen, detected, mapping)
+    analysis = await service.analyze(session, chosen, resolved)
+    return service.preview_payload(sheets, analysis)
+
+
+@router.post("/imports/link", status_code=201)
+async def commit_link(
+    user: ManageUser,
+    session: ContactsDb,
+    url: Annotated[str, Form()],
+    mode: Annotated[str, Form()],
+    sheet: Annotated[str | None, Form()] = None,
+    mapping: Annotated[str | None, Form()] = None,
+) -> dict[str, Any]:
+    """Import from a shared spreadsheet link. The link is kept for re-sync."""
+    import_mode = _parse_mode(mode)
+    data = await fetch_bytes(url)
+    sheets = read_spreadsheet(_guess_name(data), data)
+    chosen, detected = _select_sheet(sheets, sheet)
+    resolved = _resolve_mapping(chosen, detected, mapping)
+    result = await service.commit(
+        session,
+        chosen,
+        resolved,
+        import_mode,
+        file_name=_link_label(url),
+        username=user.username,
+        source_type="LINK",
+        source_url=url.strip(),
+    )
+    logger.info("contacts_link_import_committed", username=user.username, mode=import_mode.value)
+    return result
+
+
+@router.post("/imports/{batch_id}/resync", status_code=201)
+async def resync_link(
+    batch_id: str,
+    user: ManageUser,
+    session: ContactsDb,
+) -> dict[str, Any]:
+    """Re-read a linked spreadsheet and apply it with the batch's original mode."""
+    try:
+        parsed = uuid.UUID(batch_id)
+    except ValueError as exc:
+        raise NotFoundError("Import not found.") from exc
+    batch = (
+        await session.execute(select(ContactImportBatch).where(ContactImportBatch.id == parsed))
+    ).scalar_one_or_none()
+    if batch is None:
+        raise NotFoundError("Import not found.")
+    if batch.source_type != "LINK" or not batch.source_url:
+        raise ValidationError("Only imports made from a link can be re-synced.")
+
+    data = await fetch_bytes(batch.source_url)
+    sheets = read_spreadsheet(_guess_name(data), data)
+    chosen, detected = _select_sheet(sheets, batch.sheet_name)
+    resolved = _resolve_mapping(chosen, detected, None)
+    result = await service.commit(
+        session,
+        chosen,
+        resolved,
+        service.ImportMode(batch.mode),
+        file_name=batch.file_name,
+        username=user.username,
+        source_type="LINK",
+        source_url=batch.source_url,
+    )
+    logger.info("contacts_link_resynced", username=user.username, batch=batch_id)
+    return result
+
+
+def _parse_mode(mode: str) -> service.ImportMode:
+    try:
+        return service.ImportMode(mode)
+    except ValueError as exc:
+        allowed = ", ".join(m.value for m in service.ImportMode)
+        raise ValidationError(f"Unknown import mode. Use one of: {allowed}.") from exc
+
+
+def _link_label(url: str) -> str:
+    host = urlparse(url.strip()).hostname or "link"
+    return f"Linked file ({host})"
 
 
 @router.get("/imports")

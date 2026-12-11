@@ -350,13 +350,16 @@ async def commit(
     mode: ImportMode,
     file_name: str,
     username: str,
+    source_type: str = "UPLOAD",
+    source_url: str | None = None,
 ) -> dict[str, Any]:
     analysis = await analyze(session, sheet, mapping)
 
     batch = ContactImportBatch(
         file_name=file_name[:255],
         sheet_name=sheet.name[:128],
-        source_type="UPLOAD",
+        source_type=source_type,
+        source_url=source_url[:1024] if source_url else None,
         mode=mode.value,
         total_records=analysis.total,
         created_by_username=username[:64],
@@ -561,6 +564,8 @@ async def list_batches(session: AsyncSession, limit: int = 50) -> list[dict[str,
             "fileName": b.file_name,
             "sheetName": b.sheet_name,
             "sourceType": b.source_type,
+            # The link itself is not returned. Only whether a re-sync is possible.
+            "canResync": b.source_type == "LINK" and bool(b.source_url),
             "mode": b.mode,
             "status": b.status,
             "createdAt": b.created_at.isoformat() if b.created_at else None,

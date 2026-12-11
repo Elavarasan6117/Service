@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
 
 import { api } from './api/client'
 import { AdminPage } from './pages/AdminPage'
+import { ContactsPage } from './pages/ContactsPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { LocationsPage } from './pages/LocationsPage'
 import { LoginPage } from './pages/LoginPage'
@@ -51,6 +52,9 @@ export default function App() {
             Dashboard
           </NavLink>
           <NavLink to="/locations">Locations</NavLink>
+          {(can('CONTACTS_MANAGE') || can('CONTACTS_SEARCH_BASIC')) && (
+            <NavLink to="/contacts">Contacts</NavLink>
+          )}
           {can('CONFIG_READ') && <NavLink to="/admin">Administration</NavLink>}
         </nav>
         <div className="topbar__spacer" />
@@ -135,6 +139,19 @@ export default function App() {
               canDelete={can('ROUTE_PLAN_DELETE')}
               canDeleteCustomers={can('CUSTOMER_DELETE')}
             />
+          }
+        />
+        <Route
+          path="/contacts"
+          element={
+            can('CONTACTS_MANAGE') || can('CONTACTS_SEARCH_BASIC') ? (
+              <ContactsPage
+                canManage={can('CONTACTS_MANAGE')}
+                canSearchBasic={can('CONTACTS_SEARCH_BASIC')}
+              />
+            ) : (
+              <Navigate to="/" replace />
+            )
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />

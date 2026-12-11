@@ -48,6 +48,8 @@ class ContactImportBatch(UUIDPrimaryKeyMixin, CreatedAtMixin, ContactsBase):
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)
     sheet_name: Mapped[str] = mapped_column(String(128), nullable=False)
     source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="UPLOAD")
+    # Set for LINK imports, so the Admin can re-sync from the same link.
+    source_url: Mapped[str | None] = mapped_column(String(1024))
     mode: Mapped[str] = mapped_column(String(32), nullable=False)
     total_records: Mapped[int] = mapped_column(nullable=False, default=0)
     inserted: Mapped[int] = mapped_column(nullable=False, default=0)

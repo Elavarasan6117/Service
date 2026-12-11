@@ -38,6 +38,14 @@ import type {
   WarehouseCreatePayload,
   WarehouseUpdatePayload,
 } from '../types/api'
+import type {
+  ContactImportMode,
+  ContactsBasicResult,
+  ContactsBatch,
+  ContactsCommitResult,
+  ContactsPage,
+  ContactsPreview,
+} from '../types/contacts'
 
 const BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 const REFRESH_KEY = 'svc.refreshToken'
@@ -384,6 +392,65 @@ export const api = {
       `/imports/${batchId}/commit`,
       { method: 'POST' },
     ),
+
+  // --- Customer contacts (Excel import and search) ----------------------
+
+  contactsPreview: (file: File, sheet?: string, mapping?: Record<string, string>) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (sheet) form.append('sheet', sheet)
+    if (mapping) form.append('mapping', JSON.stringify(mapping))
+    return request<ContactsPreview>('/contacts/imports/preview', { method: 'POST', body: form })
+  },
+
+  contactsCommit: (
+    file: File,
+    mode: ContactImportMode,
+    sheet?: string,
+    mapping?: Record<string, string>,
+  ) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('mode', mode)
+    if (sheet) form.append('sheet', sheet)
+    if (mapping) form.append('mapping', JSON.stringify(mapping))
+    return request<ContactsCommitResult>('/contacts/imports', { method: 'POST', body: form })
+  },
+
+  contactsLinkPreview: (url: string, sheet?: string, mapping?: Record<string, string>) => {
+    const form = new FormData()
+    form.append('url', url)
+    if (sheet) form.append('sheet', sheet)
+    if (mapping) form.append('mapping', JSON.stringify(mapping))
+    return request<ContactsPreview>('/contacts/imports/link/preview', { method: 'POST', body: form })
+  },
+
+  contactsLinkCommit: (
+    url: string,
+    mode: ContactImportMode,
+    sheet?: string,
+    mapping?: Record<string, string>,
+  ) => {
+    const form = new FormData()
+    form.append('url', url)
+    form.append('mode', mode)
+    if (sheet) form.append('sheet', sheet)
+    if (mapping) form.append('mapping', JSON.stringify(mapping))
+    return request<ContactsCommitResult>('/contacts/imports/link', { method: 'POST', body: form })
+  },
+
+  contactsResync: (batchId: string) =>
+    request<ContactsCommitResult>(`/contacts/imports/${encodeURIComponent(batchId)}/resync`, {
+      method: 'POST',
+    }),
+
+  contactsHistory: () => request<ContactsBatch[]>('/contacts/imports'),
+
+  contactsSearch: (params: { q?: string; page?: number; size?: number }) =>
+    request<ContactsPage>(`/contacts${qs(params)}`),
+
+  contactsBasicSearch: (q: string, limit = 8) =>
+    request<ContactsBasicResult>(`/contacts/search${qs({ q, limit })}`),
 
   // --- Customer Route Planner -------------------------------------------
 
