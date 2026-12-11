@@ -69,11 +69,51 @@ def test_google_sheet_link_becomes_xlsx_export():
     assert links.download_url_for(url) == "https://docs.google.com/spreadsheets/d/ABC_123-x/export?format=xlsx"
 
 
-def test_onedrive_link_is_encoded_for_shares_api():
+def test_onedrive_link_tries_file_url_then_shares_api():
     url = "https://1drv.ms/x/s!AbCdEf"
-    result = links.download_url_for(url)
-    assert result.startswith("https://api.onedrive.com/v1.0/shares/u!")
-    assert result.endswith("/root/content")
+    first, second = links.candidate_urls(url)
+    assert first == "https://1drv.ms/x/s!AbCdEf?download=1"
+    assert second.startswith("https://api.onedrive.com/v1.0/shares/u!")
+    assert second.endswith("/root/content")
+
+
+def test_download_flag_replaces_existing_value():
+    result = links._with_download_flag("https://riotain-my.sharepoint.com/:x:/r/a?e=ab&download=0")
+    assert result == "https://riotain-my.sharepoint.com/:x:/r/a?e=ab&download=1"
+
+
+@pytest.mark.asyncio
+async def test_sharepoint_falls_back_to_shares_api(monkeypatch):
+    link = "https://riotain-my.sharepoint.com/:x:/r/personal/a/b?e=xyz"
+    # The file URL returns a sign-in page; the shares API returns the workbook.
+    _serve(
+        monkeypatch,
+        {
+            "https://riotain-my.sharepoint.com/": httpx.Response(
+                200, headers={"content-type": "text/html"}, content=b"<html>Sign in</html>"
+            ),
+            "https://api.onedrive.com/": httpx.Response(
+                200, headers={"content-type": "application/octet-stream"}, content=_xlsx(CSV_V1)
+            ),
+        },
+    )
+    data = await links.fetch_bytes(link)
+    assert data.startswith(b"PK\x03\x04")
+
+
+@pytest.mark.asyncio
+async def test_sharepoint_reports_sharing_help_when_every_candidate_fails(monkeypatch):
+    link = "https://riotain-my.sharepoint.com/:x:/r/personal/a/b?e=xyz"
+    _serve(
+        monkeypatch,
+        {
+            "https://riotain-my.sharepoint.com/": httpx.Response(400),
+            "https://api.onedrive.com/": httpx.Response(400),
+        },
+    )
+    with pytest.raises(ValidationError) as info:
+        await links.fetch_bytes(link)
+    assert info.value.message == links.SHARING_HELP
 
 
 @pytest.mark.parametrize(
