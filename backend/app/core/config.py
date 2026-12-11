@@ -69,6 +69,20 @@ class Settings(BaseSettings):
     DB_ECHO: bool = False
     DATABASE_URL_OVERRIDE: str | None = None
 
+    # ---- Customer contacts (Excel feature) -----------------------------
+    # A SEPARATE database, used only by the contacts module. Leave empty to keep
+    # the feature off; the serviceability application does not depend on it.
+    # Async driver form. Hostinger MySQL example (password URL-encoded):
+    #   mysql+aiomysql://USER:PASSWORD@HOST:3306/DATABASE?charset=utf8mb4
+    # PostgreSQL also works: postgresql+asyncpg://user:pass@host:5432/contacts
+    CRM_DATABASE_URL: str = ""
+    CRM_IMPORT_MAX_BYTES: int = 10 * 1024 * 1024
+    CRM_IMPORT_MAX_ROWS: int = 50_000
+    # Viewers see names and found / not-found by default. These switch on the
+    # extra fields for viewers. Off means the data is never sent to them.
+    CRM_VIEWER_SHOW_COMPANY: bool = False
+    CRM_VIEWER_SHOW_REFERENCE: bool = False
+
     # ---- Redis ---------------------------------------------------------
     REDIS_URL: str = "redis://localhost:6379/0"
 

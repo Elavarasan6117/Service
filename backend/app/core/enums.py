@@ -134,6 +134,9 @@ class Permission(StrEnum):
     ROUTE_PLAN_WRITE = "ROUTE_PLAN_WRITE"
     ROUTE_PLAN_DELETE = "ROUTE_PLAN_DELETE"
     CUSTOMER_DELETE = "CUSTOMER_DELETE"
+    # Customer contacts feature. ADMIN holds every permission by construction.
+    CONTACTS_SEARCH_BASIC = "CONTACTS_SEARCH_BASIC"  # name / found only
+    CONTACTS_MANAGE = "CONTACTS_MANAGE"  # import, full records, history
 
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
@@ -173,7 +176,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
             Permission.REPORT_EXPORT,
         }
     ),
-    UserRole.VIEW_ONLY: frozenset({Permission.VIEW}),
+    UserRole.VIEW_ONLY: frozenset({Permission.VIEW, Permission.CONTACTS_SEARCH_BASIC}),
 }
 
 

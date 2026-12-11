@@ -25,6 +25,7 @@ from app.core.errors import (
     validation_error_handler,
 )
 from app.core.logging import configure_logging, get_logger
+from app.crm.db import create_contacts_schema, dispose_contacts_engine
 from app.db.session import dispose_engine
 from app.providers.registry import (
     close_providers,
@@ -49,11 +50,18 @@ async def lifespan(app: FastAPI):
         routing_provider=routing.name,
         geocoding_provider=geocoding.name,
     )
+    # The contacts database is optional. If it is unreachable, log it and keep
+    # the serviceability application running.
+    try:
+        await create_contacts_schema()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("contacts_schema_unavailable", error=type(exc).__name__)
     yield
     logger.info("application_stopping")
     await close_providers()
     await close_redis()
     await dispose_engine()
+    await dispose_contacts_engine()
 
 
 def create_app() -> FastAPI:
