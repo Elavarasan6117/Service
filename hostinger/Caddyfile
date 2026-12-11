@@ -1,0 +1,21 @@
+# Caddy: automatic HTTPS for the public domain, then hands everything to nginx.
+# APP_DOMAIN comes from .env (see hostinger/.env.hostinger.example).
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	# nginx already serves the SPA, the API, /health and the SSE stream with the
+	# right buffering rules. flush_interval -1 stops Caddy buffering SSE events.
+	reverse_proxy nginx:80 {
+		flush_interval -1
+	}
+
+	header {
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
