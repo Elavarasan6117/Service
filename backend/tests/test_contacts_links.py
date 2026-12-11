@@ -166,6 +166,29 @@ async def test_redirect_to_disallowed_host_is_refused(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_google_export_redirect_to_content_host_is_followed(monkeypatch):
+    """Google sends the exported file from its content host; that must work."""
+    _serve(
+        monkeypatch,
+        {
+            "https://docs.google.com/": httpx.Response(
+                307,
+                headers={
+                    "location": "https://doc-0g-2g-sheets.googleusercontent.com/export/abc?format=xlsx"
+                },
+            ),
+            "https://doc-0g-2g-sheets.googleusercontent.com/": httpx.Response(
+                200,
+                headers={"content-type": "application/octet-stream"},
+                content=_xlsx(CSV_V1),
+            ),
+        },
+    )
+    data = await links.fetch_bytes("https://docs.google.com/spreadsheets/d/abc/edit")
+    assert data.startswith(b"PK\x03\x04")
+
+
+@pytest.mark.asyncio
 async def test_sign_in_page_is_refused(monkeypatch):
     _serve(
         monkeypatch,

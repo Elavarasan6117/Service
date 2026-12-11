@@ -32,7 +32,9 @@ EXACT_HOSTS = {
     "1drv.ms",
     "api.onedrive.com",
 }
-SUFFIX_HOSTS = (".sharepoint.com",)
+# Google serves exported and downloaded files from its content host
+# (for example doc-0g-2g-sheets.googleusercontent.com), so redirects to it are allowed.
+SUFFIX_HOSTS = (".sharepoint.com", ".googleusercontent.com")
 
 SHARING_HELP = (
     "This link cannot be opened without signing in. In Google Sheets or OneDrive, "
