@@ -102,6 +102,24 @@ async def test_sharepoint_falls_back_to_shares_api(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_network_failure_is_a_clear_validation_error(monkeypatch):
+    """A DNS, timeout or refused connection must not escape as a server error."""
+    real_client = _REAL_ASYNC_CLIENT
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("name resolution failed", request=request)
+
+    monkeypatch.setattr(
+        links.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    with pytest.raises(ValidationError) as info:
+        await links.fetch_bytes("https://docs.google.com/spreadsheets/d/abc/edit")
+    assert "could not be reached" in info.value.message
+
+
+@pytest.mark.asyncio
 async def test_sharepoint_reports_sharing_help_when_every_candidate_fails(monkeypatch):
     link = "https://riotain-my.sharepoint.com/:x:/r/personal/a/b?e=xyz"
     _serve(

@@ -147,5 +147,11 @@ async def fetch_bytes(url: str) -> bytes:
                 return await _download_one(client, candidate)
             except ValidationError as exc:
                 last_error = exc
+            except httpx.HTTPError:
+                # DNS failure, refused connection, timeout: report it as a normal error
+                # rather than letting the request fail with a server error.
+                last_error = ValidationError(
+                    "The link could not be reached right now. Check the link and try again."
+                )
     assert last_error is not None
     raise last_error
