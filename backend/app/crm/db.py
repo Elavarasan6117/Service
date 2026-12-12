@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 
 from fastapi import status
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -22,11 +23,25 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.config import settings
 from app.core.errors import AppError
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class ContactsUnavailableError(AppError):
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     code = "CONTACTS_NOT_CONFIGURED"
+
+
+class ContactsDatabaseError(AppError):
+    """The contacts database refused or dropped the connection (wrong password, host not allowed, down)."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "CONTACTS_DATABASE_UNAVAILABLE"
+    message = (
+        "The customer directory database could not be reached. "
+        "Check CRM_DATABASE_URL and the database's remote access settings."
+    )
 
 
 _engine: AsyncEngine | None = None
@@ -70,6 +85,12 @@ async def get_contacts_db() -> AsyncGenerator[AsyncSession, None]:
     async with get_contacts_sessionmaker()() as session:
         try:
             yield session
+        except OperationalError as exc:
+            # Connection refused, bad credentials or host not allowed. Report it as a
+            # proper 503 so the browser still gets CORS headers and the admin sees why.
+            await session.rollback()
+            logger.error("contacts_database_unavailable", error=str(exc.orig))
+            raise ContactsDatabaseError() from exc
         except Exception:
             await session.rollback()
             raise
