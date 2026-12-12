@@ -56,9 +56,16 @@ def _get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         url = settings.CRM_DATABASE_URL.strip()
-        kwargs: dict = {"pool_pre_ping": True}
+        kwargs: dict = {}
         if not url.startswith("sqlite"):
             kwargs.update(pool_size=5, max_overflow=5, pool_recycle=1800)
+            # SQLAlchemy's pre-ping calls ping() in a form aiomysql 0.2.0 rejects
+            # ("missing 'reconnect'"), which fails every search. MySQL connections are
+            # recycled instead; other databases keep the pre-ping check.
+            if not url.startswith("mysql"):
+                kwargs["pool_pre_ping"] = True
+        else:
+            kwargs["pool_pre_ping"] = True
         _engine = create_async_engine(url, **kwargs)
     return _engine
 
