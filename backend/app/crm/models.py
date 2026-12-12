@@ -1,11 +1,21 @@
-"""Tables for the customer contacts feature (separate database)."""
+"""Tables for the Customer Directory (separate database).
+
+The directory is a searchable mirror of ONE connected spreadsheet. The
+spreadsheet stays the primary source: it is only ever read, never written.
+
+  crm_source           one row: what is connected, sync status and errors
+  crm_customer_records one row per customer in the latest successful sync
+
+Older tables from the previous contacts import (crm_import_batches, crm_contacts)
+are no longer used. They are left in place untouched.
+"""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Index, String, Text, Uuid, func
+from sqlalchemy import JSON, DateTime, Index, Integer, String, Uuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -13,81 +23,58 @@ class ContactsBase(DeclarativeBase):
     """Its own metadata: these tables never join the serviceability schema."""
 
 
-# Own mixins, not the shared ones in app.db.base. The shared primary key uses the
-# PostgreSQL-only UUID type, and this database is MySQL. Generic Uuid works on both.
-class UUIDPrimaryKeyMixin:
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+SOURCE_ROW_ID = 1
 
 
-class TimestampMixin:
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.current_timestamp(), nullable=False
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.current_timestamp(),
-        onupdate=func.current_timestamp(),
-        nullable=False,
-    )
+class CustomerSource(ContactsBase):
+    """The single connected spreadsheet and the state of its last sync."""
 
+    __tablename__ = "crm_source"
 
-class CreatedAtMixin:
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.current_timestamp(),
-        nullable=False,
-        index=True,
-    )
-
-
-class ContactImportBatch(UUIDPrimaryKeyMixin, CreatedAtMixin, ContactsBase):
-    """One committed import. Append-only history for the Admin."""
-
-    __tablename__ = "crm_import_batches"
-
-    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    sheet_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="UPLOAD")
-    # Set for LINK imports, so the Admin can re-sync from the same link.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    # NONE until connected, then UPLOAD (a file read once) or LINK (re-read on sync).
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="NONE")
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    sheet_name: Mapped[str | None] = mapped_column(String(128))
+    # Admin only. Never returned by any API.
     source_url: Mapped[str | None] = mapped_column(String(1024))
-    mode: Mapped[str] = mapped_column(String(32), nullable=False)
-    total_records: Mapped[int] = mapped_column(nullable=False, default=0)
-    inserted: Mapped[int] = mapped_column(nullable=False, default=0)
-    updated: Mapped[int] = mapped_column(nullable=False, default=0)
-    skipped_duplicates: Mapped[int] = mapped_column(nullable=False, default=0)
-    skipped_new: Mapped[int] = mapped_column(nullable=False, default=0)
-    rejected: Mapped[int] = mapped_column(nullable=False, default=0)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="COMMITTED")
-    created_by_username: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The mapping that was detected at the last sync (shown to the Admin).
+    column_mapping: Mapped[dict | None] = mapped_column(JSON)
+    # Only the columns the Admin chose by hand. Everything else is re-detected at
+    # each sync, so a column added to the sheet later is still picked up.
+    mapping_override: Mapped[dict | None] = mapped_column(JSON)
+    # 0 means manual sync only. Only LINK sources are synced automatically.
+    sync_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    record_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Set while a sync runs. Stops two syncs (manual and scheduled) overlapping.
+    sync_started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    connected_by: Mapped[str | None] = mapped_column(String(64))
 
 
-class Contact(UUIDPrimaryKeyMixin, TimestampMixin, ContactsBase):
-    """A customer contact imported from a spreadsheet.
+class CustomerRecord(ContactsBase):
+    """One customer row from the latest successful sync.
 
-    Known fields are stored in their own indexed columns. Every original
-    spreadsheet column, including custom ones, is kept verbatim in ``extra``
-    under its original header, so nothing from the source file is lost.
+    ``fields`` holds every column of the spreadsheet, in sheet order, as a list
+    of [header, value] pairs. A list is used because MySQL sorts JSON object keys.
     """
 
-    __tablename__ = "crm_contacts"
+    __tablename__ = "crm_customer_records"
     __table_args__ = (
-        Index("ix_crm_contacts_name_search", "name_search"),
-        Index("ix_crm_contacts_company_search", "company_search"),
+        Index("ix_crm_customer_records_name_search", "name_search"),
+        Index("ix_crm_customer_records_company_search", "company_search"),
     )
 
-    customer_ref: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_line: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    # Lower-cased copy used for case-insensitive search.
+    # Lower-cased, whitespace-collapsed copies used for case-insensitive search.
     name_search: Mapped[str] = mapped_column(String(255), nullable=False)
     company: Mapped[str | None] = mapped_column(String(255))
     company_search: Mapped[str | None] = mapped_column(String(255))
-    contact_person: Mapped[str | None] = mapped_column(String(255))
-    phone: Mapped[str | None] = mapped_column(String(20), index=True)
-    email: Mapped[str | None] = mapped_column(String(255), index=True)
-    gst: Mapped[str | None] = mapped_column(String(32))
-    address: Mapped[str | None] = mapped_column(Text)
-    # Duplicate key: "e:<email>" or "p:<phone>". NULL when neither exists, in which
-    # case the row cannot be matched and is always treated as new.
-    dedupe_key: Mapped[str | None] = mapped_column(String(320), unique=True)
-    extra: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    source_batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), index=True)
+    customer_ref: Mapped[str | None] = mapped_column(String(64))
+    fields: Mapped[list] = mapped_column(JSON, nullable=False)
+    synced_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

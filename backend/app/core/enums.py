@@ -135,8 +135,8 @@ class Permission(StrEnum):
     ROUTE_PLAN_DELETE = "ROUTE_PLAN_DELETE"
     CUSTOMER_DELETE = "CUSTOMER_DELETE"
     # Customer contacts feature. ADMIN holds every permission by construction.
-    CONTACTS_SEARCH_BASIC = "CONTACTS_SEARCH_BASIC"  # name / found only
-    CONTACTS_MANAGE = "CONTACTS_MANAGE"  # import, full records, history
+    CONTACTS_SEARCH_BASIC = "CONTACTS_SEARCH_BASIC"  # search and view one customer's profile
+    CONTACTS_MANAGE = "CONTACTS_MANAGE"  # connect, sync and configure the spreadsheet
 
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {

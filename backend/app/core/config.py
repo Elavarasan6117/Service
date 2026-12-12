@@ -78,10 +78,6 @@ class Settings(BaseSettings):
     CRM_DATABASE_URL: str = ""
     CRM_IMPORT_MAX_BYTES: int = 10 * 1024 * 1024
     CRM_IMPORT_MAX_ROWS: int = 50_000
-    # Viewers see names and found / not-found by default. These switch on the
-    # extra fields for viewers. Off means the data is never sent to them.
-    CRM_VIEWER_SHOW_COMPANY: bool = False
-    CRM_VIEWER_SHOW_REFERENCE: bool = False
 
     # ---- Redis ---------------------------------------------------------
     REDIS_URL: str = "redis://localhost:6379/0"

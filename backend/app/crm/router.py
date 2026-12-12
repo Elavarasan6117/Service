@@ -1,18 +1,19 @@
-"""HTTP routes for the customer contacts feature.
+"""HTTP routes for the Customer Directory.
 
-Every route checks its permission on the server. The viewer search is the only
-route a VIEW_ONLY user can reach, and it returns only the basic fields.
+Every route checks its permission on the server.
+  * Search and profiles: any role with CONTACTS_SEARCH_BASIC. A profile is one
+    customer's record. Search returns only name, company and customer ID.
+  * Connect, check, sync and interval: CONTACTS_MANAGE (Admin) only.
+The spreadsheet link is never returned to any role.
 """
 
 from __future__ import annotations
 
 import json
-import uuid
 from typing import Annotated, Any
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from sqlalchemy import select
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, rate_limit, require
@@ -20,11 +21,11 @@ from app.core.config import settings
 from app.core.enums import Permission
 from app.core.errors import NotFoundError, ValidationError
 from app.core.logging import get_logger
-from app.crm import service
+from app.crm import service, source
 from app.crm.db import get_contacts_db
-from app.crm.links import fetch_bytes
-from app.crm.models import Contact, ContactImportBatch
-from app.crm.parser import SheetData, read_spreadsheet
+from app.crm.links import candidate_urls, fetch_bytes
+from app.crm.models import CustomerSource
+from app.crm.parser import read_spreadsheet
 
 logger = get_logger(__name__)
 
@@ -35,258 +36,180 @@ ManageUser = Annotated[CurrentUser, Depends(require(Permission.CONTACTS_MANAGE))
 BasicUser = Annotated[CurrentUser, Depends(require(Permission.CONTACTS_SEARCH_BASIC))]
 
 
-def _select_sheet(sheets: list[SheetData], sheet_name: str | None) -> tuple[SheetData, dict[str, str]]:
-    """Pick the sheet and column mapping for an import."""
-    if sheet_name:
-        chosen = next((s for s in sheets if s.name == sheet_name), None)
-        if chosen is None:
-            raise ValidationError(f"Sheet '{sheet_name}' was not found in this file.")
-    else:
-        # Default: the first sheet whose headers include a customer name column.
-        chosen = next(
-            (s for s in sheets if "name" in service.detect_mapping(s.headers)),
-            sheets[0],
-        )
-    return chosen, service.detect_mapping(chosen.headers)
+class IntervalUpdate(BaseModel):
+    sync_interval_minutes: int = Field(alias="syncIntervalMinutes")
+
+    model_config = {"populate_by_name": True}
 
 
-def _resolve_mapping(
-    sheet: SheetData, detected: dict[str, str], mapping_json: str | None
-) -> dict[str, str]:
-    if mapping_json:
-        try:
-            requested = json.loads(mapping_json)
-        except json.JSONDecodeError as exc:
-            raise ValidationError("The column mapping is not valid JSON.") from exc
-        if not isinstance(requested, dict):
-            raise ValidationError("The column mapping must be an object.")
-        return service.validate_mapping(sheet.headers, requested)
-    if "name" not in detected:
-        raise ValidationError(
-            "No customer name column was found. Send a 'mapping' that maps Customer name "
-            "to one of the headers."
-        )
-    return service.validate_mapping(sheet.headers, detected)
-
-
-async def _read_upload(file: UploadFile) -> bytes:
-    # Read one byte past the limit so an oversize file is detected without
-    # loading all of it into memory.
-    data = await file.read(settings.CRM_IMPORT_MAX_BYTES + 1)
-    return data
-
-
-@router.post("/imports/preview")
-async def preview_import(
-    user: ManageUser,
-    session: ContactsDb,
-    file: Annotated[UploadFile, File()],
-    sheet: Annotated[str | None, Form()] = None,
-    mapping: Annotated[str | None, Form()] = None,
-) -> dict[str, Any]:
-    """Analyse a spreadsheet and show what an import would do. Writes nothing."""
-    sheets = read_spreadsheet(file.filename or "", await _read_upload(file))
-    chosen, detected = _select_sheet(sheets, sheet)
-    resolved = _resolve_mapping(chosen, detected, mapping)
-    analysis = await service.analyze(session, chosen, resolved)
-    return service.preview_payload(sheets, analysis)
-
-
-@router.post("/imports", status_code=201)
-async def commit_import(
-    user: ManageUser,
-    session: ContactsDb,
-    file: Annotated[UploadFile, File()],
-    mode: Annotated[str, Form()],
-    sheet: Annotated[str | None, Form()] = None,
-    mapping: Annotated[str | None, Form()] = None,
-) -> dict[str, Any]:
-    """Import a spreadsheet using the chosen duplicate mode."""
+def _parse_mapping(text: str | None) -> dict[str, str] | None:
+    if not text:
+        return None
     try:
-        import_mode = service.ImportMode(mode)
-    except ValueError as exc:
-        allowed = ", ".join(m.value for m in service.ImportMode)
-        raise ValidationError(f"Unknown import mode. Use one of: {allowed}.") from exc
-
-    sheets = read_spreadsheet(file.filename or "", await _read_upload(file))
-    chosen, detected = _select_sheet(sheets, sheet)
-    resolved = _resolve_mapping(chosen, detected, mapping)
-    result = await service.commit(
-        session,
-        chosen,
-        resolved,
-        import_mode,
-        file_name=file.filename or "upload",
-        username=user.username,
-    )
-    logger.info(
-        "contacts_import_committed",
-        username=user.username,
-        mode=import_mode.value,
-        inserted=result["inserted"],
-        updated=result["updated"],
-        rejected=result["rejected"],
-    )
-    return result
+        requested = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValidationError("The column mapping is not valid JSON.") from exc
+    if not isinstance(requested, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in requested.items()
+    ):
+        raise ValidationError("The column mapping must map field names to column headers.")
+    return requested
 
 
-def _guess_name(data: bytes) -> str:
-    # A link has no reliable file name. Choose by content: .xlsx files are zip archives.
-    return "linked.xlsx" if data.startswith(b"PK\x03\x04") else "linked.csv"
+async def _input(file: UploadFile | None, url: str | None) -> tuple[str, str, bytes | None, str | None]:
+    """Returns (kind, file name, bytes for uploads, cleaned link for links).
+
+    A link is checked here (host, scheme) before anything is downloaded or saved.
+    """
+    # Browsers send an empty file part when no file was chosen. That is not a file.
+    if file is not None and not file.filename:
+        file = None
+    has_url = bool(url and url.strip())
+    if file is not None and has_url:
+        raise ValidationError("Send either a file or a spreadsheet link, not both.")
+    if file is not None:
+        # One byte past the limit, so an oversize file is detected without loading it all.
+        data = await file.read(settings.CRM_IMPORT_MAX_BYTES + 1)
+        return source.KIND_UPLOAD, file.filename or "upload", data, None
+    if has_url:
+        cleaned = url.strip()  # type: ignore[union-attr]
+        candidate_urls(cleaned)  # raises ValidationError for unsupported links
+        return source.KIND_LINK, "", None, cleaned
+    raise ValidationError("Choose an Excel or CSV file, or paste a spreadsheet link.")
 
 
-@router.post("/imports/link/preview")
-async def preview_link(
-    user: ManageUser,
-    session: ContactsDb,
-    url: Annotated[str, Form()],
-    sheet: Annotated[str | None, Form()] = None,
-    mapping: Annotated[str | None, Form()] = None,
-) -> dict[str, Any]:
-    """Download a shared spreadsheet link and analyse it. Writes nothing."""
-    data = await fetch_bytes(url)
-    sheets = read_spreadsheet(_guess_name(data), data)
-    chosen, detected = _select_sheet(sheets, sheet)
-    resolved = _resolve_mapping(chosen, detected, mapping)
-    analysis = await service.analyze(session, chosen, resolved)
-    return service.preview_payload(sheets, analysis)
+# --- Regular users: search and profiles ------------------------------------
 
 
-@router.post("/imports/link", status_code=201)
-async def commit_link(
-    user: ManageUser,
-    session: ContactsDb,
-    url: Annotated[str, Form()],
-    mode: Annotated[str, Form()],
-    sheet: Annotated[str | None, Form()] = None,
-    mapping: Annotated[str | None, Form()] = None,
-) -> dict[str, Any]:
-    """Import from a shared spreadsheet link. The link is kept for re-sync."""
-    import_mode = _parse_mode(mode)
-    data = await fetch_bytes(url)
-    sheets = read_spreadsheet(_guess_name(data), data)
-    chosen, detected = _select_sheet(sheets, sheet)
-    resolved = _resolve_mapping(chosen, detected, mapping)
-    result = await service.commit(
-        session,
-        chosen,
-        resolved,
-        import_mode,
-        file_name=_link_label(url),
-        username=user.username,
-        source_type="LINK",
-        source_url=url.strip(),
-    )
-    logger.info("contacts_link_import_committed", username=user.username, mode=import_mode.value)
-    return result
-
-
-@router.post("/imports/{batch_id}/resync", status_code=201)
-async def resync_link(
-    batch_id: str,
-    user: ManageUser,
-    session: ContactsDb,
-) -> dict[str, Any]:
-    """Re-read a linked spreadsheet and apply it with the batch's original mode."""
-    try:
-        parsed = uuid.UUID(batch_id)
-    except ValueError as exc:
-        raise NotFoundError("Import not found.") from exc
-    batch = (
-        await session.execute(select(ContactImportBatch).where(ContactImportBatch.id == parsed))
-    ).scalar_one_or_none()
-    if batch is None:
-        raise NotFoundError("Import not found.")
-    if batch.source_type != "LINK" or not batch.source_url:
-        raise ValidationError("Only imports made from a link can be re-synced.")
-
-    data = await fetch_bytes(batch.source_url)
-    sheets = read_spreadsheet(_guess_name(data), data)
-    chosen, detected = _select_sheet(sheets, batch.sheet_name)
-    resolved = _resolve_mapping(chosen, detected, None)
-    result = await service.commit(
-        session,
-        chosen,
-        resolved,
-        service.ImportMode(batch.mode),
-        file_name=batch.file_name,
-        username=user.username,
-        source_type="LINK",
-        source_url=batch.source_url,
-    )
-    logger.info("contacts_link_resynced", username=user.username, batch=batch_id)
-    return result
-
-
-def _parse_mode(mode: str) -> service.ImportMode:
-    try:
-        return service.ImportMode(mode)
-    except ValueError as exc:
-        allowed = ", ".join(m.value for m in service.ImportMode)
-        raise ValidationError(f"Unknown import mode. Use one of: {allowed}.") from exc
-
-
-def _link_label(url: str) -> str:
-    host = urlparse(url.strip()).hostname or "link"
-    return f"Linked file ({host})"
-
-
-@router.get("/imports")
-async def import_history(
-    user: ManageUser,
-    session: ContactsDb,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-) -> list[dict[str, Any]]:
-    return await service.list_batches(session, limit)
-
-
-@router.get("")
-async def admin_search(
-    user: ManageUser,
-    session: ContactsDb,
-    q: Annotated[str | None, Query(max_length=100)] = None,
-    page: Annotated[int, Query(ge=1)] = 1,
-    size: Annotated[int, Query(ge=1, le=100)] = 25,
-) -> dict[str, Any]:
-    """Full customer records for Admins. Viewers never reach this route."""
-    return await service.admin_search(session, q, page, size)
+@router.get("/status")
+async def directory_status(user: BasicUser, session: ContactsDb) -> dict[str, Any]:
+    return source.public_status(await source.get_source(session))
 
 
 @router.get("/search")
-async def basic_search(
+async def search(
     user: BasicUser,
     session: ContactsDb,
     _: Annotated[None, Depends(rate_limit(settings.RATE_LIMIT_AUTOCOMPLETE_PER_MINUTE, "contacts-search"))],
     q: Annotated[str, Query(max_length=100)],
-    limit: Annotated[int, Query(ge=1, le=25)] = 8,
+    limit: Annotated[int, Query(ge=1, le=20)] = 8,
 ) -> dict[str, Any]:
-    """Basic search for every signed-in role with CONTACTS_SEARCH_BASIC.
+    """Suggestions while typing. Name, company and customer ID only."""
+    query = service.clean_query(q)
+    return {"items": await service.search_suggestions(session, query, limit)}
 
-    Returns names and found / not-found only. Company and reference appear only
-    when the settings allow them for viewers.
-    """
-    return await service.basic_search(
+
+# --- Admin: connection and sync --------------------------------------------
+
+
+@router.get("/source")
+async def source_status(user: ManageUser, session: ContactsDb) -> dict[str, Any]:
+    return source.status_payload(await source.get_source(session))
+
+
+@router.post("/source/check")
+async def check_source(
+    user: ManageUser,
+    session: ContactsDb,
+    file: Annotated[UploadFile | None, File()] = None,
+    url: Annotated[str | None, Form()] = None,
+    sheet: Annotated[str | None, Form()] = None,
+    mapping: Annotated[str | None, Form()] = None,
+) -> dict[str, Any]:
+    """Read a file or link and show what would be connected. Saves nothing."""
+    kind, name, data, link = await _input(file, url)
+    if kind == source.KIND_LINK:
+        data = await fetch_bytes(link)  # type: ignore[arg-type]
+        name = source.guess_name(data)
+    sheets = read_spreadsheet(name, data)  # type: ignore[arg-type]
+    chosen = service.choose_sheet(sheets, sheet)
+    resolved = service.resolve_mapping(chosen, _parse_mapping(mapping))
+    return service.preview_payload(sheets, chosen, resolved)
+
+
+@router.post("/source", status_code=201)
+async def connect_source(
+    user: ManageUser,
+    session: ContactsDb,
+    file: Annotated[UploadFile | None, File()] = None,
+    url: Annotated[str | None, Form()] = None,
+    sheet: Annotated[str | None, Form()] = None,
+    mapping: Annotated[str | None, Form()] = None,
+    sync_interval_minutes: Annotated[int, Form(alias="syncIntervalMinutes")] = 0,
+) -> dict[str, Any]:
+    """Connect the spreadsheet (replacing any previous one) and sync it now."""
+    kind, name, data, link = await _input(file, url)
+    requested = _parse_mapping(mapping)
+
+    if kind == source.KIND_UPLOAD:
+        upload_name = name[:255]
+        upload_bytes = data or b""
+
+        async def loader() -> tuple[str, bytes]:
+            return upload_name, upload_bytes
+
+        config: dict[str, Any] = {
+            "kind": source.KIND_UPLOAD,
+            "file_name": upload_name,
+            "source_url": None,
+            "sync_interval_minutes": 0,
+        }
+    else:
+        interval = source.validate_interval(sync_interval_minutes)
+        link_url = link or ""
+
+        async def loader() -> tuple[str, bytes]:
+            body = await fetch_bytes(link_url)
+            return source.guess_name(body), body
+
+        config = {
+            "kind": source.KIND_LINK,
+            "file_name": None,
+            "source_url": link_url,
+            "sync_interval_minutes": interval,
+        }
+
+    result = await source.sync(
         session,
-        q,
-        limit,
-        show_company=settings.CRM_VIEWER_SHOW_COMPANY,
-        show_reference=settings.CRM_VIEWER_SHOW_REFERENCE,
+        loader,
+        sheet_name=sheet,
+        requested_mapping=requested,
+        username=user.username,
+        config=config,
     )
+    logger.info("customer_directory_connected", username=user.username, kind=kind)
+    return {"sync": result, "status": source.status_payload(await source.get_source(session))}
 
 
-@router.get("/{contact_id}")
-async def get_contact(
-    contact_id: str,
+@router.post("/source/sync")
+async def sync_now(user: ManageUser, session: ContactsDb) -> dict[str, Any]:
+    """Refresh a connected link now, with the saved sheet and column mapping."""
+    result = await source.refresh_link(session, username=user.username)
+    logger.info("customer_directory_manual_sync", username=user.username)
+    return {"sync": result, "status": source.status_payload(await source.get_source(session))}
+
+
+@router.patch("/source")
+async def update_interval(
+    body: IntervalUpdate,
     user: ManageUser,
     session: ContactsDb,
 ) -> dict[str, Any]:
-    try:
-        parsed = uuid.UUID(contact_id)
-    except ValueError as exc:
-        raise NotFoundError("Contact not found.") from exc
-    contact = (
-        await session.execute(select(Contact).where(Contact.id == parsed))
-    ).scalar_one_or_none()
-    if contact is None:
-        raise NotFoundError("Contact not found.")
-    return service.contact_to_admin(contact)
+    minutes = source.validate_interval(body.sync_interval_minutes)
+    row: CustomerSource = await source.get_source(session)
+    if row.kind != source.KIND_LINK:
+        raise ValidationError("Automatic sync only applies to a connected spreadsheet link.")
+    row.sync_interval_minutes = minutes
+    await session.commit()
+    return source.status_payload(await source.get_source(session))
+
+
+# --- Regular users: one customer's profile (keep last: matches any id) -------
+
+
+@router.get("/{record_id}")
+async def profile(record_id: str, user: BasicUser, session: ContactsDb) -> dict[str, Any]:
+    found = await service.get_profile(session, record_id)
+    if found is None:
+        raise NotFoundError("This customer is no longer in the directory. Search again.")
+    return found

@@ -6,12 +6,15 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from datetime import timedelta
+
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
 from app.core.errors import ValidationError
 from app.crm import links
 from app.crm.db import get_contacts_db
-from app.crm.models import Contact, ContactsBase
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from app.crm.models import ContactsBase, CustomerSource
+from app.crm.service import utc_now
 from tests.conftest import auth_headers
 
 CSV_V1 = b"Customer Name,Mobile,Email\nRavi Kumar,9840012345,ravi@kumar.in\nPriya Shah,9841012345,\n"
@@ -221,80 +224,6 @@ async def test_oversize_download_is_refused(monkeypatch):
 # --- Routes ------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_viewer_cannot_use_link_routes(link_client, viewer_user):
-    response = await link_client.post(
-        "/api/v1/contacts/imports/link/preview",
-        headers=auth_headers(viewer_user),
-        data={"url": "https://docs.google.com/spreadsheets/d/abc/edit"},
-    )
-    assert response.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_link_preview_then_import_then_resync(link_client, admin_user, crm_session, monkeypatch):
-    sheet_url = "https://docs.google.com/spreadsheets/d/SHEET1/edit#gid=0"
-    export_prefix = "https://docs.google.com/spreadsheets/d/SHEET1/export"
-    _serve(monkeypatch, {export_prefix: httpx.Response(200, headers={"content-type": "application/octet-stream"}, content=_xlsx(CSV_V1))})
-
-    preview = await link_client.post(
-        "/api/v1/contacts/imports/link/preview",
-        headers=auth_headers(admin_user),
-        data={"url": sheet_url},
-    )
-    assert preview.status_code == 200
-    assert preview.json()["totals"]["newRecords"] == 2
-
-    commit = await link_client.post(
-        "/api/v1/contacts/imports/link",
-        headers=auth_headers(admin_user),
-        data={"url": sheet_url, "mode": "ADD_NEW"},
-    )
-    assert commit.status_code == 201
-    assert commit.json()["inserted"] == 2
-    batch_id = commit.json()["batchId"]
-
-    history = await link_client.get("/api/v1/contacts/imports", headers=auth_headers(admin_user))
-    batch = next(b for b in history.json() if b["id"] == batch_id)
-    assert batch["sourceType"] == "LINK"
-    assert batch["canResync"] is True
-    assert sheet_url not in history.text  # the link itself is never returned
-
-    # The sheet changes: Ravi gains a company and a new person appears.
-    _serve(monkeypatch, {export_prefix: httpx.Response(200, headers={"content-type": "application/octet-stream"}, content=_xlsx(CSV_V2))})
-    resync = await link_client.post(
-        f"/api/v1/contacts/imports/{batch_id}/resync",
-        headers=auth_headers(admin_user),
-    )
-    assert resync.status_code == 201
-    result = resync.json()
-    assert result["inserted"] == 1  # New Person is new
-    assert result["updated"] == 0  # ADD_NEW never edits existing rows
-    assert result["skippedDuplicates"] == 1  # Ravi already exists
-    total = (await crm_session.execute(select(func.count()).select_from(Contact))).scalar_one()
-    assert total == 3
-
-
-@pytest.mark.asyncio
-async def test_resync_refused_for_upload_batches(link_client, admin_user, crm_session):
-    from app.crm.models import ContactImportBatch
-
-    batch = ContactImportBatch(
-        file_name="upload.csv",
-        sheet_name="CSV",
-        source_type="UPLOAD",
-        mode="ADD_NEW",
-        created_by_username="admin",
-    )
-    crm_session.add(batch)
-    await crm_session.commit()
-    response = await link_client.post(
-        f"/api/v1/contacts/imports/{batch.id}/resync",
-        headers=auth_headers(admin_user),
-    )
-    assert response.status_code == 400
-
-
 def _xlsx(csv_bytes: bytes) -> bytes:
     """Build a real .xlsx from CSV rows, since Google exports .xlsx."""
     import io
@@ -309,3 +238,146 @@ def _xlsx(csv_bytes: bytes) -> bytes:
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
+
+
+# --- Connected link: connect, sync, failures, interval, scheduler -------------
+
+SHEET_URL = "https://docs.google.com/spreadsheets/d/SHEET1/edit#gid=0"
+EXPORT_PREFIX = "https://docs.google.com/spreadsheets/d/SHEET1/export"
+
+
+def _ok_xlsx(csv_bytes: bytes) -> httpx.Response:
+    return httpx.Response(200, headers={"content-type": "application/octet-stream"}, content=_xlsx(csv_bytes))
+
+
+async def _connect_link(client, user, interval: str = "60"):
+    return await client.post(
+        "/api/v1/contacts/source",
+        headers=auth_headers(user),
+        data={"url": SHEET_URL, "syncIntervalMinutes": interval},
+    )
+
+
+async def _names(client, user, q: str) -> list[str]:
+    response = await client.get("/api/v1/contacts/search", headers=auth_headers(user), params={"q": q})
+    return [item["name"] for item in response.json()["items"]]
+
+
+@pytest.mark.asyncio
+async def test_link_connects_syncs_and_never_shows_the_link(link_client, admin_user, monkeypatch):
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V1)})
+    connect = await _connect_link(link_client, admin_user)
+    assert connect.status_code == 201, connect.text
+
+    body = connect.json()
+    assert body["sync"]["recordCount"] == 2
+    assert body["status"]["state"] == "OK"
+    assert body["status"]["sourceLabel"] == "Linked spreadsheet (docs.google.com)"
+    assert body["status"]["syncIntervalMinutes"] == 60
+    assert "SHEET1" not in connect.text
+    assert "/spreadsheets/" not in connect.text
+
+
+@pytest.mark.asyncio
+async def test_manual_sync_applies_added_changed_and_removed_rows(link_client, admin_user, monkeypatch):
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V1)})
+    await _connect_link(link_client, admin_user)
+    assert await _names(link_client, admin_user, "priya") == ["Priya Shah"]
+
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V2)})
+    sync = await link_client.post("/api/v1/contacts/source/sync", headers=auth_headers(admin_user))
+    assert sync.status_code == 200, sync.text
+    assert sync.json()["sync"]["recordCount"] == 2
+
+    assert await _names(link_client, admin_user, "priya") == []  # removed from the sheet
+    assert await _names(link_client, admin_user, "new person") == ["New Person"]  # added
+    traders = await link_client.get(
+        "/api/v1/contacts/search", headers=auth_headers(admin_user), params={"q": "kumar traders"}
+    )
+    assert [i["company"] for i in traders.json()["items"]] == ["Kumar Traders"]  # changed
+
+
+@pytest.mark.asyncio
+async def test_failed_link_sync_keeps_last_good_data_and_records_the_error(link_client, admin_user, monkeypatch):
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V1)})
+    await _connect_link(link_client, admin_user)
+
+    _serve(monkeypatch, {EXPORT_PREFIX: httpx.Response(403)})
+    failed = await link_client.post("/api/v1/contacts/source/sync", headers=auth_headers(admin_user))
+    assert failed.status_code == 400
+    assert "Anyone with the link" in failed.json()["error"]["message"]
+
+    status = (await link_client.get("/api/v1/contacts/source", headers=auth_headers(admin_user))).json()
+    assert status["state"] == "ERROR"
+    assert "Anyone with the link" in status["lastError"]
+    assert status["lastErrorAt"] is not None
+    assert status["recordCount"] == 2
+    assert await _names(link_client, admin_user, "ravi") == ["Ravi Kumar"]
+
+
+@pytest.mark.asyncio
+async def test_a_second_sync_is_refused_while_one_is_running(link_client, admin_user, crm_session, monkeypatch):
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V1)})
+    await _connect_link(link_client, admin_user)
+
+    row = await crm_session.get(CustomerSource, 1)
+    row.sync_started_at = utc_now()
+    await crm_session.commit()
+
+    response = await link_client.post("/api/v1/contacts/source/sync", headers=auth_headers(admin_user))
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "DUPLICATE_RESOURCE"
+
+
+@pytest.mark.asyncio
+async def test_interval_must_be_one_of_the_allowed_values(link_client, admin_user, monkeypatch):
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V1)})
+    await _connect_link(link_client, admin_user)
+    headers = auth_headers(admin_user)
+
+    refused = await link_client.patch("/api/v1/contacts/source", headers=headers, json={"syncIntervalMinutes": 7})
+    assert refused.status_code == 400
+
+    accepted = await link_client.patch("/api/v1/contacts/source", headers=headers, json={"syncIntervalMinutes": 360})
+    assert accepted.status_code == 200
+    assert accepted.json()["syncIntervalMinutes"] == 360
+
+
+@pytest.mark.asyncio
+async def test_scheduler_refreshes_a_link_only_when_it_is_due(link_client, admin_user, crm_session, monkeypatch):
+    from app.crm import scheduler
+
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V1)})
+    await _connect_link(link_client, admin_user, interval="15")
+
+    maker = async_sessionmaker(bind=crm_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(scheduler, "contacts_enabled", lambda: True)
+    monkeypatch.setattr(scheduler, "get_contacts_sessionmaker", lambda: maker)
+
+    assert await scheduler.run_once() is False  # synced a moment ago: not due
+
+    row = await crm_session.get(CustomerSource, 1)
+    row.last_attempt_at = utc_now() - timedelta(minutes=20)
+    await crm_session.commit()
+
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(CSV_V2)})
+    assert await scheduler.run_once() is True
+    assert await _names(link_client, admin_user, "new person") == ["New Person"]
+
+
+@pytest.mark.asyncio
+async def test_uploaded_source_is_never_refreshed_by_the_scheduler(crm_session, monkeypatch):
+    from app.crm import scheduler
+    from app.crm.source import get_source, is_due
+
+    row = await get_source(crm_session)
+    row.kind = "UPLOAD"
+    row.sync_interval_minutes = 15
+    row.last_attempt_at = None
+    await crm_session.commit()
+    assert is_due(row, utc_now()) is False
+
+    maker = async_sessionmaker(bind=crm_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(scheduler, "contacts_enabled", lambda: True)
+    monkeypatch.setattr(scheduler, "get_contacts_sessionmaker", lambda: maker)
+    assert await scheduler.run_once() is False
