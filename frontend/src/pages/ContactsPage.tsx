@@ -12,6 +12,17 @@ interface Props {
 
 const MIN_CHARS = 2
 
+// Used only while the real status is unknown (for example, the database is down).
+const UNKNOWN_STATUS: ConnectionStatus = {
+  state: 'NOT_CONNECTED',
+  connected: false,
+  sourceLabel: null,
+  sheetName: null,
+  columnMapping: {},
+  connectedAt: null,
+  connectedBy: null,
+}
+
 // Search Existing Customer. Every search reads the connected Excel sheet on the
 // server. The page shows one customer at a time and keeps nothing after Clear.
 export function ContactsPage({ canManage }: Props) {
@@ -29,18 +40,26 @@ export function ContactsPage({ canManage }: Props) {
 
   // Admins can connect or change the sheet link from here, without leaving the page.
   const [connection, setConnection] = useState<ConnectionStatus | null>(null)
+  const [statusError, setStatusError] = useState<string | null>(null)
   const [connectOpen, setConnectOpen] = useState(false)
 
   useEffect(() => {
     if (!canManage) return
     api
       .connectionStatus()
-      .then(setConnection)
-      .catch(() => setConnection(null))
+      .then((data) => {
+        setConnection(data)
+        setStatusError(null)
+      })
+      .catch((err: unknown) => {
+        setConnection(null)
+        setStatusError(messageOf(err))
+      })
   }, [canManage])
 
-  // With no sheet connected yet, the connection form is open straight away.
-  const showConnect = canManage && connection !== null && (connectOpen || !connection.connected)
+  // With no sheet connected yet, or when the status cannot be loaded, the form is open straight away.
+  // The form itself can still test a link while the database is unavailable.
+  const showConnect = canManage && (connectOpen || connection === null || !connection.connected)
 
   async function loadRecord(item: SearchItem) {
     const seq = ++requestSeq.current
@@ -112,9 +131,9 @@ export function ContactsPage({ canManage }: Props) {
             <div className="subtle">Read live from the connected Excel sheet</div>
           </div>
           <div className="grow" />
-          {canManage && connection && (
+          {canManage && (
             <button type="button" className="btn btn--sm" onClick={() => setConnectOpen((open) => !open)}>
-              {connectOpen ? 'Close sheet link' : connection.connected ? 'Change sheet link' : 'Connect sheet link'}
+              {connectOpen ? 'Close sheet link' : connection?.connected ? 'Change sheet link' : 'Connect sheet link'}
             </button>
           )}
           {canManage && (
@@ -125,12 +144,19 @@ export function ContactsPage({ canManage }: Props) {
         </div>
 
         <div className="card__body stack">
-          {showConnect && connection && (
+          {canManage && statusError && (
+            <div className="alert alert--error">
+              Could not load the sheet connection status. {statusError}
+            </div>
+          )}
+
+          {showConnect && (
             <div className="directory__connect">
               <SheetConnection
-                status={connection}
+                status={connection ?? UNKNOWN_STATUS}
                 onSaved={(saved) => {
                   setConnection(saved)
+                  setStatusError(null)
                   setConnectOpen(false)
                 }}
               />
