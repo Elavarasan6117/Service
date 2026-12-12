@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
 
 import { api } from './api/client'
 import { AdminPage } from './pages/AdminPage'
+import { ContactsAdminPage } from './pages/ContactsAdminPage'
 import { ContactsPage } from './pages/ContactsPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { LocationsPage } from './pages/LocationsPage'
@@ -53,7 +54,7 @@ export default function App() {
           </NavLink>
           <NavLink to="/locations">Locations</NavLink>
           {(can('CONTACTS_MANAGE') || can('CONTACTS_SEARCH_BASIC')) && (
-            <NavLink to="/contacts">Contacts</NavLink>
+            <NavLink to="/contacts">Customer Directory</NavLink>
           )}
           {can('CONFIG_READ') && <NavLink to="/admin">Administration</NavLink>}
         </nav>
@@ -145,13 +146,16 @@ export default function App() {
           path="/contacts"
           element={
             can('CONTACTS_MANAGE') || can('CONTACTS_SEARCH_BASIC') ? (
-              <ContactsPage
-                canManage={can('CONTACTS_MANAGE')}
-                canSearchBasic={can('CONTACTS_SEARCH_BASIC')}
-              />
+              <ContactsPage canManage={can('CONTACTS_MANAGE')} />
             ) : (
               <Navigate to="/" replace />
             )
+          }
+        />
+        <Route
+          path="/contacts/admin"
+          element={
+            can('CONTACTS_MANAGE') ? <ContactsAdminPage /> : <Navigate to="/contacts" replace />
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />

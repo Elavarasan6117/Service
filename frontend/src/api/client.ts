@@ -39,12 +39,11 @@ import type {
   WarehouseUpdatePayload,
 } from '../types/api'
 import type {
-  ContactImportMode,
-  ContactsBasicResult,
-  ContactsBatch,
-  ContactsCommitResult,
-  ContactsPage,
-  ContactsPreview,
+  ConnectionStatus,
+  CustomerProfile,
+  DirectoryStatus,
+  SearchResult,
+  TestResult,
 } from '../types/contacts'
 
 const BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
@@ -393,64 +392,36 @@ export const api = {
       { method: 'POST' },
     ),
 
-  // --- Customer contacts (Excel import and search) ----------------------
+  // --- Customer Directory (live Excel search) -----------------------------
 
-  contactsPreview: (file: File, sheet?: string, mapping?: Record<string, string>) => {
-    const form = new FormData()
-    form.append('file', file)
-    if (sheet) form.append('sheet', sheet)
-    if (mapping) form.append('mapping', JSON.stringify(mapping))
-    return request<ContactsPreview>('/contacts/imports/preview', { method: 'POST', body: form })
-  },
+  directoryStatus: () => request<DirectoryStatus>('/contacts/status'),
 
-  contactsCommit: (
-    file: File,
-    mode: ContactImportMode,
-    sheet?: string,
-    mapping?: Record<string, string>,
-  ) => {
-    const form = new FormData()
-    form.append('file', file)
-    form.append('mode', mode)
-    if (sheet) form.append('sheet', sheet)
-    if (mapping) form.append('mapping', JSON.stringify(mapping))
-    return request<ContactsCommitResult>('/contacts/imports', { method: 'POST', body: form })
-  },
+  // Reads the connected Excel sheet on the server for every call.
+  directorySearch: (q: string) => request<SearchResult>(`/contacts/search${qs({ q })}`),
 
-  contactsLinkPreview: (url: string, sheet?: string, mapping?: Record<string, string>) => {
-    const form = new FormData()
-    form.append('url', url)
-    if (sheet) form.append('sheet', sheet)
-    if (mapping) form.append('mapping', JSON.stringify(mapping))
-    return request<ContactsPreview>('/contacts/imports/link/preview', { method: 'POST', body: form })
-  },
+  // The complete row for one selected customer, re-read from the sheet.
+  directoryRecord: (customer: { line: number; name: string; company: string | null }) =>
+    request<CustomerProfile>(
+      `/contacts/record${qs({
+        line: customer.line,
+        name: customer.name,
+        company: customer.company ?? undefined,
+      })}`,
+    ),
 
-  contactsLinkCommit: (
-    url: string,
-    mode: ContactImportMode,
-    sheet?: string,
-    mapping?: Record<string, string>,
-  ) => {
-    const form = new FormData()
-    form.append('url', url)
-    form.append('mode', mode)
-    if (sheet) form.append('sheet', sheet)
-    if (mapping) form.append('mapping', JSON.stringify(mapping))
-    return request<ContactsCommitResult>('/contacts/imports/link', { method: 'POST', body: form })
-  },
+  connectionStatus: () => request<ConnectionStatus>('/contacts/source'),
 
-  contactsResync: (batchId: string) =>
-    request<ContactsCommitResult>(`/contacts/imports/${encodeURIComponent(batchId)}/resync`, {
+  connectionTest: (url: string, sheet?: string, mapping?: Record<string, string>) =>
+    request<TestResult>('/contacts/source/test', {
       method: 'POST',
+      body: linkForm(url, sheet, mapping),
     }),
 
-  contactsHistory: () => request<ContactsBatch[]>('/contacts/imports'),
-
-  contactsSearch: (params: { q?: string; page?: number; size?: number }) =>
-    request<ContactsPage>(`/contacts${qs(params)}`),
-
-  contactsBasicSearch: (q: string, limit = 8) =>
-    request<ContactsBasicResult>(`/contacts/search${qs({ q, limit })}`),
+  connectionSave: (url: string, sheet?: string, mapping?: Record<string, string>) =>
+    request<ConnectionStatus>('/contacts/source', {
+      method: 'POST',
+      body: linkForm(url, sheet, mapping),
+    }),
 
   // --- Customer Route Planner -------------------------------------------
 
@@ -516,6 +487,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+}
+
+function linkForm(url: string, sheet?: string, mapping?: Record<string, string>): FormData {
+  const form = new FormData()
+  form.append('url', url)
+  if (sheet) form.append('sheet', sheet)
+  if (mapping) form.append('mapping', JSON.stringify(mapping))
+  return form
 }
 
 function qs(params: Record<string, string | number | undefined>): string {
