@@ -1,36 +1,27 @@
-"""Customer Directory: column detection, row building, search and profiles.
+"""Customer lookup in the connected Excel sheet. Nothing here is stored.
 
 Rules
-  * The connected spreadsheet is the source of truth. Rows are copied in full
-    (every column, in sheet order), so nothing is lost and new columns appear
-    automatically at the next sync.
-  * A row is rejected only when it has no customer name. Bad emails, phones or
-    dates are kept exactly as typed, because a customer with a messy cell is still
-    a customer someone may need to find.
-  * Rows that are identical in every column are collapsed into one. Rows that only
-    share a name are kept, so a search can offer all of them and the user picks.
+  * The sheet is read for every search and kept only for that request.
+  * Names are compared after trimming, collapsing spaces and ignoring case.
+  * An exact name or company match is listed before partial matches.
+  * Several rows with the same name are all listed, so the user picks the right one.
+  * A profile is shown only for the row that was selected, and only after the row
+    is confirmed to still hold the same customer.
 """
 
 from __future__ import annotations
 
 import re
-import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import case, delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.errors import ValidationError
-from app.crm.models import CustomerRecord
 from app.crm.parser import SheetData
 
-CHUNK = 1000
-PREVIEW_SAMPLE = 10
-PREVIEW_REJECTS = 50
 MAX_QUERY_CHARS = 100
 MIN_QUERY_CHARS = 2
+MAX_RESULTS = 25
 
 FIELDS = ("name", "company", "customer_ref")
 
@@ -44,7 +35,7 @@ SYNONYMS: dict[str, set[str]] = {
 
 
 def squash(text: str | None) -> str:
-    """Collapse runs of whitespace and lower-case. Used for every search comparison."""
+    """Collapse runs of whitespace and lower-case. Used for every comparison."""
     return re.sub(r"\s+", " ", (text or "").strip()).lower()
 
 
@@ -85,7 +76,7 @@ def validate_mapping(headers: list[str], mapping: dict[str, str]) -> dict[str, s
             raise ValidationError(f"Unknown field '{field_name}' in the column mapping.")
         if header and header not in headers:
             raise ValidationError(
-                f"Column '{header}' is not in the sheet any more. Update the connection in admin settings."
+                f"Column '{header}' is not in the sheet any more. Update the connection in Directory settings."
             )
         if header:
             clean[field_name] = header
@@ -105,112 +96,34 @@ def resolve_mapping(sheet: SheetData, overrides: dict[str, str] | None) -> dict[
     return validate_mapping(sheet.headers, merged)
 
 
-@dataclass
-class Rejection:
+@dataclass(frozen=True)
+class Row:
     line: int
-    reason: str
-
-
-@dataclass
-class BuiltRecord:
-    source_line: int
     name: str
     company: str | None
     customer_ref: str | None
-    fields: list[list[str]]
+    fields: tuple[tuple[str, str], ...]
 
 
-@dataclass
-class BuildResult:
-    total: int
-    records: list[BuiltRecord] = field(default_factory=list)
-    rejected: list[Rejection] = field(default_factory=list)
-    duplicates_collapsed: int = 0
-
-
-def build_records(sheet: SheetData, mapping: dict[str, str]) -> BuildResult:
-    result = BuildResult(total=len(sheet.rows))
-    seen: set[tuple[str, ...]] = set()
-    for index, row in enumerate(sheet.rows):
-        line = index + 2  # row 1 is the header
-        values = tuple(row.get(h, "").strip() for h in sheet.headers)
-
-        name = row.get(mapping["name"], "").strip() if "name" in mapping else ""
+def rows_from_sheet(sheet: SheetData, mapping: dict[str, str]) -> list[Row]:
+    """Every row that has a customer name, with all of its columns in sheet order."""
+    rows: list[Row] = []
+    for index, raw in enumerate(sheet.rows):
+        name = raw.get(mapping["name"], "").strip()
         if not name:
-            result.rejected.append(Rejection(line, "Missing customer name"))
             continue
-
-        if values in seen:
-            result.duplicates_collapsed += 1
-            continue
-        seen.add(values)
-
-        company = row.get(mapping["company"], "").strip() if "company" in mapping else ""
-        ref = row.get(mapping["customer_ref"], "").strip() if "customer_ref" in mapping else ""
-        result.records.append(
-            BuiltRecord(
-                source_line=line,
+        company = raw.get(mapping["company"], "").strip() if "company" in mapping else ""
+        ref = raw.get(mapping["customer_ref"], "").strip() if "customer_ref" in mapping else ""
+        rows.append(
+            Row(
+                line=index + 2,  # row 1 is the header
                 name=name[:255],
                 company=company[:255] or None,
                 customer_ref=ref[:64] or None,
-                fields=[[header, value] for header, value in zip(sheet.headers, values)],
+                fields=tuple((header, raw.get(header, "").strip()) for header in sheet.headers),
             )
         )
-    return result
-
-
-async def replace_records(session: AsyncSession, built: list[BuiltRecord], synced_at: datetime) -> None:
-    """Swap the whole directory for the new snapshot. Does not commit.
-
-    The caller commits, so readers see either the old set or the new set, never a
-    mix, and a failure part-way leaves the old data in place after rollback.
-    """
-    await session.execute(delete(CustomerRecord))
-    pending = 0
-    for record in built:
-        session.add(
-            CustomerRecord(
-                source_line=record.source_line,
-                name=record.name,
-                name_search=squash(record.name),
-                company=record.company,
-                company_search=squash(record.company) if record.company else None,
-                customer_ref=record.customer_ref,
-                fields=record.fields,
-                synced_at=synced_at,
-            )
-        )
-        pending += 1
-        if pending >= CHUNK:
-            await session.flush()
-            pending = 0
-    await session.flush()
-
-
-def preview_payload(sheets: list[SheetData], sheet: SheetData, mapping: dict[str, str]) -> dict[str, Any]:
-    built = build_records(sheet, mapping)
-    return {
-        "sheets": [{"name": s.name, "headers": s.headers, "rows": len(s.rows)} for s in sheets],
-        "sheetName": sheet.name,
-        "headers": sheet.headers,
-        "mapping": mapping,
-        "totals": {
-            "records": built.total,
-            "valid": len(built.records),
-            "rejected": len(built.rejected),
-            "duplicatesCollapsed": built.duplicates_collapsed,
-        },
-        "sampleValid": [
-            {"line": r.source_line, "name": r.name, "company": r.company, "customerRef": r.customer_ref}
-            for r in built.records[:PREVIEW_SAMPLE]
-        ],
-        "sampleRejected": [
-            {"line": r.line, "reason": r.reason} for r in built.rejected[:PREVIEW_REJECTS]
-        ],
-    }
-
-
-# --- Search --------------------------------------------------------------
+    return rows
 
 
 def clean_query(q: str | None) -> str:
@@ -220,76 +133,66 @@ def clean_query(q: str | None) -> str:
     return text
 
 
-def _escape_like(text: str) -> str:
-    # "!" is the LIKE escape character. A backslash would need doubling inside
-    # MySQL string literals, which is easy to get wrong.
-    return text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+def match_rows(rows: list[Row], query: str) -> tuple[list[Row], int]:
+    """Exact name or company matches first, then partial matches.
 
-
-async def search_suggestions(session: AsyncSession, q: str, limit: int) -> list[dict[str, Any]]:
-    """Match every word of the query against the name or company, in any order.
-
-    Names that start with the whole query are listed first. Only name, company and
-    customer ID leave the server here. Other columns are never sent by search.
+    Partial: every word of the query appears in the name or the company, in any order.
+    Returns at most MAX_RESULTS rows and the full number of matches.
     """
-    tokens = q.split(" ")
-    conditions = []
-    for token in tokens:
-        pattern = f"%{_escape_like(token)}%"
-        conditions.append(
-            (CustomerRecord.name_search.like(pattern, escape="!"))
-            | (CustomerRecord.company_search.like(pattern, escape="!"))
-        )
-    prefix = f"{_escape_like(q)}%"
-    stmt = (
-        select(CustomerRecord)
-        .where(*conditions)
-        .order_by(
-            case((CustomerRecord.name_search.like(prefix, escape="!"), 0), else_=1),
-            CustomerRecord.name_search,
-            CustomerRecord.id,
-        )
-        .limit(limit)
-    )
-    rows = (await session.execute(stmt)).scalars().all()
-    return [
-        {
-            "id": str(r.id),
-            "name": r.name,
-            "company": r.company,
-            "customerRef": r.customer_ref,
-        }
-        for r in rows
-    ]
+    tokens = query.split(" ")
+    exact: list[Row] = []
+    partial: list[Row] = []
+    for row in rows:
+        name_text = squash(row.name)
+        company_text = squash(row.company)
+        if name_text == query or company_text == query:
+            exact.append(row)
+        elif all(t in name_text or t in company_text for t in tokens):
+            partial.append(row)
+    key = lambda r: (squash(r.name), r.line)  # noqa: E731 - small sort key
+    matches = sorted(exact, key=key) + sorted(partial, key=key)
+    return matches[:MAX_RESULTS], len(matches)
 
 
-async def get_profile(session: AsyncSession, record_id: str) -> dict[str, Any] | None:
-    """The full record for one customer, and nothing else."""
-    try:
-        parsed = uuid.UUID(record_id)
-    except ValueError:
-        return None
-    record = (
-        await session.execute(select(CustomerRecord).where(CustomerRecord.id == parsed))
-    ).scalar_one_or_none()
-    if record is None:
-        return None
+def find_row(rows: list[Row], line: int) -> Row | None:
+    return next((r for r in rows if r.line == line), None)
+
+
+def same_customer(row: Row, name: str, company: str | None) -> bool:
+    return squash(row.name) == squash(name) and squash(row.company) == squash(company)
+
+
+def public_row(row: Row) -> dict[str, Any]:
+    """What a search result shows: enough to tell customers apart, nothing more."""
+    return {"line": row.line, "name": row.name, "company": row.company, "customerRef": row.customer_ref}
+
+
+def profile(row: Row) -> dict[str, Any]:
     return {
-        "id": str(record.id),
-        "name": record.name,
-        "company": record.company,
-        "customerRef": record.customer_ref,
-        "fields": [{"label": label, "value": value} for label, value in record.fields],
-        "syncedAt": iso_utc(record.synced_at),
+        "name": row.name,
+        "company": row.company,
+        "customerRef": row.customer_ref,
+        "fields": [{"label": label, "value": value} for label, value in row.fields],
     }
 
 
-async def record_count(session: AsyncSession) -> int:
-    return (await session.execute(select(func.count()).select_from(CustomerRecord))).scalar_one()
+def preview_payload(sheets: list[SheetData], sheet: SheetData, mapping: dict[str, str]) -> dict[str, Any]:
+    customers = len(rows_from_sheet(sheet, mapping))
+    return {
+        "sheets": [{"name": s.name, "headers": s.headers, "rows": len(s.rows)} for s in sheets],
+        "sheetName": sheet.name,
+        "headers": sheet.headers,
+        "mapping": mapping,
+        "totals": {
+            "rows": len(sheet.rows),
+            "customers": customers,
+            "skipped": len(sheet.rows) - customers,
+        },
+    }
 
 
 def utc_now() -> datetime:
-    """Naive UTC. Every timestamp in these tables uses this, so MySQL, PostgreSQL and SQLite agree."""
+    """Naive UTC, so MySQL, PostgreSQL and SQLite agree."""
     return datetime.now(UTC).replace(tzinfo=None)
 
 

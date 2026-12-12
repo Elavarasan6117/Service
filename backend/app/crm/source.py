@@ -1,39 +1,45 @@
-"""The connected spreadsheet: connect, sync, status.
+"""The connected Excel sheet: test, save, and the live read used by every search.
 
-A sync is all-or-nothing. The directory is replaced in one transaction, so a
-failed sync leaves the last good data in place and records the error for the
-Admin. Two syncs cannot overlap: a sync claims the source row first.
+Every search reads the sheet again. Nothing it reads is kept. If the sheet
+cannot be read, the search fails with a connection error. It never falls back
+to earlier data.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
-from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import AppError, DuplicateResourceError, ValidationError
+from app.core.errors import AppError, ValidationError
 from app.core.logging import get_logger
 from app.crm import service
 from app.crm.links import fetch_bytes
-from app.crm.models import SOURCE_ROW_ID, CustomerSource
-from app.crm.parser import read_spreadsheet
+from app.crm.models import CONNECTION_ROW_ID, CustomerConnection
+from app.crm.parser import SheetData, read_spreadsheet
+from app.crm.service import Row
 
 logger = get_logger(__name__)
 
-KIND_NONE = "NONE"
-KIND_UPLOAD = "UPLOAD"
-KIND_LINK = "LINK"
 
-# Minutes between automatic syncs. 0 means manual only.
-SYNC_INTERVALS = (0, 15, 60, 360, 1440)
-# A sync that has been "running" this long is assumed to have crashed.
-STALE_SYNC_MINUTES = 15
+class ExcelConnectionError(AppError):
+    status_code = 502
+    code = "EXCEL_CONNECTION_FAILED"
+    message = "The connected Excel sheet could not be read."
 
-Loader = Any  # async () -> (file name, bytes)
+
+class NotConnectedError(AppError):
+    status_code = 409
+    code = "EXCEL_NOT_CONNECTED"
+    message = "No Excel sheet is connected yet. An administrator must connect one first."
+
+
+class StaleSelectionError(AppError):
+    status_code = 409
+    code = "CUSTOMER_CHANGED"
+    message = "This customer changed or was removed in the Excel sheet. Search again."
 
 
 def guess_name(data: bytes) -> str:
@@ -41,163 +47,76 @@ def guess_name(data: bytes) -> str:
     return "linked.xlsx" if data.startswith(b"PK\x03\x04") else "linked.csv"
 
 
-async def get_source(session: AsyncSession) -> CustomerSource:
-    row = await session.get(CustomerSource, SOURCE_ROW_ID)
+async def get_connection(session: AsyncSession) -> CustomerConnection:
+    row = await session.get(CustomerConnection, CONNECTION_ROW_ID)
     if row is None:
-        session.add(CustomerSource(id=SOURCE_ROW_ID, kind=KIND_NONE, sync_interval_minutes=0, record_count=0))
+        session.add(CustomerConnection(id=CONNECTION_ROW_ID))
         try:
             await session.commit()
         except IntegrityError:
-            # Another worker created the row first. Use theirs.
-            await session.rollback()
-        row = await session.get(CustomerSource, SOURCE_ROW_ID)
+            await session.rollback()  # another worker created it first
+        row = await session.get(CustomerConnection, CONNECTION_ROW_ID)
     assert row is not None
     return row
 
 
-async def _claim(session: AsyncSession) -> bool:
-    await get_source(session)  # the claim below needs the row to exist
-    now = service.utc_now()
-    stale_before = now - timedelta(minutes=STALE_SYNC_MINUTES)
-    result = await session.execute(
-        update(CustomerSource)
-        .where(
-            CustomerSource.id == SOURCE_ROW_ID,
-            or_(
-                CustomerSource.sync_started_at.is_(None),
-                CustomerSource.sync_started_at < stale_before,
-            ),
-        )
-        .values(sync_started_at=now)
-    )
-    await session.commit()
-    return result.rowcount == 1
-
-
-async def _record_failure(session: AsyncSession, message: str) -> None:
-    source = await get_source(session)
-    now = service.utc_now()
-    source.last_attempt_at = now
-    source.last_error = message[:500]
-    source.last_error_at = now
-    source.sync_started_at = None
-    await session.commit()
-
-
-async def sync(
-    session: AsyncSession,
-    loader: Loader,
-    *,
-    sheet_name: str | None,
-    requested_mapping: dict[str, str] | None,
-    username: str,
-    config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Read the spreadsheet and replace the directory with it.
-
-    ``config`` is applied only when the sync succeeds, so a failed attempt to
-    connect a new file leaves the working connection untouched.
-    """
-    if not await _claim(session):
-        raise DuplicateResourceError("A sync is already running. Try again in a minute.")
-
-    started = service.utc_now()
+async def read_sheet(
+    url: str, sheet_name: str | None, overrides: dict[str, str] | None
+) -> tuple[list[SheetData], SheetData, dict[str, str], list[Row]]:
+    """Download the sheet now and read its customer rows. Nothing is saved."""
     try:
-        file_name, data = await loader()
-        sheets = read_spreadsheet(file_name, data)
-        sheet = service.choose_sheet(sheets, sheet_name)
-        mapping = service.resolve_mapping(sheet, requested_mapping)
-        built = service.build_records(sheet, mapping)
-        if not built.records:
-            raise ValidationError(
-                "No customers with a name were found in this sheet, so the directory was left unchanged."
-            )
-
-        await service.replace_records(session, built.records, started)
-
-        source = await get_source(session)
-        if config:
-            source.kind = config["kind"]
-            source.file_name = config.get("file_name")
-            source.source_url = config.get("source_url")
-            source.sync_interval_minutes = config.get("sync_interval_minutes", 0)
-            source.connected_by = username[:64]
-        source.sheet_name = sheet.name[:128]
-        source.column_mapping = mapping
-        if config:
-            source.mapping_override = dict(requested_mapping) if requested_mapping else None
-        source.record_count = len(built.records)
-        source.last_synced_at = started
-        source.last_attempt_at = started
-        source.last_error = None
-        source.last_error_at = None
-        source.sync_started_at = None
-        await session.commit()
-    except Exception as exc:
-        await session.rollback()
-        if isinstance(exc, AppError):
-            message = exc.message
-        else:
-            logger.exception("customer_directory_sync_failed")
-            message = "The sync failed unexpectedly. The server log has the details."
-        await _record_failure(session, message)
-        raise
-
-    logger.info("customer_directory_synced", records=len(built.records), rejected=len(built.rejected))
-    return {
-        "sheetName": sheet.name,
-        "recordCount": len(built.records),
-        "rejected": len(built.rejected),
-        "duplicatesCollapsed": built.duplicates_collapsed,
-        "syncedAt": service.iso_utc(started),
-        "rejectedSample": [
-            {"line": r.line, "reason": r.reason} for r in built.rejected[:service.PREVIEW_REJECTS]
-        ],
-    }
-
-
-async def refresh_link(session: AsyncSession, username: str = "scheduler") -> dict[str, Any]:
-    """Re-read the connected link with its saved sheet and column mapping."""
-    source = await get_source(session)
-    # Copy what the sync needs before any commit, because commits expire ORM objects.
-    kind = source.kind
-    url = source.source_url
-    sheet_name = source.sheet_name
-    mapping = dict(source.mapping_override) if source.mapping_override else None
-
-    if kind != KIND_LINK or not url:
-        raise ValidationError(
-            "Only a connected spreadsheet link can be refreshed. An uploaded file is a fixed copy: "
-            "upload a new file to change it, or connect a link to keep it in sync."
-        )
-
-    async def loader() -> tuple[str, bytes]:
         data = await fetch_bytes(url)
-        return guess_name(data), data
-
-    return await sync(
-        session,
-        loader,
-        sheet_name=sheet_name,
-        requested_mapping=mapping,
-        username=username,
-    )
-
-
-def is_due(source: CustomerSource, now: datetime) -> bool:
-    """Whether the scheduler should refresh this source now."""
-    if source.kind != KIND_LINK or not source.source_url or source.sync_interval_minutes <= 0:
-        return False
-    if source.last_attempt_at is None:
-        return True
-    return now - source.last_attempt_at >= timedelta(minutes=source.sync_interval_minutes)
+        sheets = read_spreadsheet(guess_name(data), data)
+        sheet = service.choose_sheet(sheets, sheet_name)
+        mapping = service.resolve_mapping(sheet, overrides)
+    except ValidationError as exc:
+        raise ExcelConnectionError(f"The Excel sheet could not be read. {exc.message}") from exc
+    except Exception:
+        logger.exception("excel_sheet_read_failed")
+        raise ExcelConnectionError(
+            "The Excel sheet could not be read. Try again, or test the connection in Directory settings."
+        ) from None
+    return sheets, sheet, mapping, service.rows_from_sheet(sheet, mapping)
 
 
-def validate_interval(minutes: int) -> int:
-    if minutes not in SYNC_INTERVALS:
-        allowed = ", ".join(str(m) for m in SYNC_INTERVALS)
-        raise ValidationError(f"Sync interval must be one of: {allowed} minutes.")
-    return minutes
+async def read_connected(session: AsyncSession) -> tuple[SheetData, dict[str, str], list[Row]]:
+    """The live read used by search. Raises if nothing is connected or the read fails."""
+    conn = await get_connection(session)
+    if not conn.source_url:
+        raise NotConnectedError()
+    # Copy the settings out first. Nothing is written during a search.
+    url = conn.source_url
+    sheet_name = conn.sheet_name
+    overrides = dict(conn.mapping_override or {})
+    _, sheet, mapping, rows = await read_sheet(url, sheet_name, overrides)
+    return sheet, mapping, rows
+
+
+async def test_connection(url: str, sheet_name: str | None, overrides: dict[str, str] | None) -> dict[str, Any]:
+    """Read the link and report what was found. Saves nothing."""
+    sheets, sheet, mapping, _ = await read_sheet(url, sheet_name, overrides)
+    return service.preview_payload(sheets, sheet, mapping)
+
+
+async def save_connection(
+    session: AsyncSession,
+    url: str,
+    sheet_name: str | None,
+    overrides: dict[str, str] | None,
+    username: str,
+) -> dict[str, Any]:
+    """Save a link after proving it can be read. A failed attempt keeps the old link."""
+    _, sheet, mapping, _ = await read_sheet(url, sheet_name, overrides)
+    conn = await get_connection(session)
+    conn.source_url = url
+    conn.sheet_name = sheet.name[:128]
+    conn.mapping_override = dict(overrides) if overrides else None
+    conn.column_mapping = mapping
+    conn.connected_at = service.utc_now()
+    conn.connected_by = username[:64]
+    await session.commit()
+    logger.info("excel_sheet_connected", username=username)
+    return status_payload(conn)
 
 
 def _link_label(url: str | None) -> str | None:
@@ -207,39 +126,20 @@ def _link_label(url: str | None) -> str | None:
     return f"Linked spreadsheet ({host})"
 
 
-def status_payload(source: CustomerSource) -> dict[str, Any]:
-    """Everything the Admin page shows. The link itself is never included."""
-    if source.kind == KIND_NONE:
-        state = "NOT_CONNECTED"
-    elif source.last_error:
-        state = "ERROR"
-    else:
-        state = "OK"
-    syncing = bool(
-        source.sync_started_at
-        and source.sync_started_at > service.utc_now() - timedelta(minutes=STALE_SYNC_MINUTES)
-    )
+def status_payload(conn: CustomerConnection) -> dict[str, Any]:
+    """Admin view. The link itself is never included."""
+    connected = bool(conn.source_url)
     return {
-        "state": state,
-        "kind": source.kind,
-        "sourceLabel": source.file_name if source.kind == KIND_UPLOAD else _link_label(source.source_url),
-        "fileName": source.file_name,
-        "sheetName": source.sheet_name,
-        "columnMapping": source.column_mapping or {},
-        "syncIntervalMinutes": source.sync_interval_minutes,
-        "recordCount": source.record_count,
-        "lastSyncedAt": service.iso_utc(source.last_synced_at),
-        "lastAttemptAt": service.iso_utc(source.last_attempt_at),
-        "lastError": source.last_error,
-        "lastErrorAt": service.iso_utc(source.last_error_at),
-        "canRefresh": source.kind == KIND_LINK,
-        "syncing": syncing,
+        "state": "OK" if connected else "NOT_CONNECTED",
+        "connected": connected,
+        "sourceLabel": _link_label(conn.source_url),
+        "sheetName": conn.sheet_name,
+        "columnMapping": conn.column_mapping or {},
+        "connectedAt": service.iso_utc(conn.connected_at),
+        "connectedBy": conn.connected_by,
     }
 
 
-def public_status(source: CustomerSource) -> dict[str, Any]:
-    """What a regular user may see: whether the directory is ready, and when it was updated."""
-    return {
-        "connected": source.kind != KIND_NONE and source.last_synced_at is not None,
-        "lastSyncedAt": service.iso_utc(source.last_synced_at),
-    }
+def public_status(conn: CustomerConnection) -> dict[str, Any]:
+    """What regular users see: only whether a sheet is connected."""
+    return {"connected": bool(conn.source_url)}

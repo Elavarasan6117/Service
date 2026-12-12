@@ -1,34 +1,39 @@
-"""Customer Directory: permissions, connecting a file, search, profiles, replace-on-sync.
+"""Customer Directory: live Excel search, exact matching, permissions and storage.
 
-Runs against a separate SQLite file that stands in for the directory database,
-so no serviceability data is touched.
+The Excel sheet is served from a stub so these tests make no network calls. The
+directory database is a SQLite file, so no serviceability data is touched.
 """
 
 from __future__ import annotations
 
-import uuid
-
+import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.config import settings
 from app.crm.db import get_contacts_db
-from app.crm.models import ContactsBase, CustomerRecord
+from app.crm.models import ContactsBase
 from tests.conftest import auth_headers
+from tests.test_contacts_links import _serve, _xlsx
 
-HEADER = "Customer Name,Company Name,Mobile,Email,Address,Customer Code"
+SHEET_URL = "https://docs.google.com/spreadsheets/d/SHEET1/edit#gid=0"
+EXPORT_PREFIX = "https://docs.google.com/spreadsheets/d/SHEET1/export"
+
+
+def _ok_xlsx(csv_bytes: bytes) -> httpx.Response:
+    return httpx.Response(200, headers={"content-type": "application/octet-stream"}, content=_xlsx(csv_bytes))
+
+HEADER = "Customer Name,Company Name,Mobile,Email,Customer Code"
 
 SAMPLE_CSV = "\n".join(
     [
         HEADER,
-        "Ravi Kumar,Kumar Traders,+91 98400 12345,ravi@kumar.in,12 Anna Salai,C-001",
-        "Priya Shah,,9841012345,PRIYA@shah.in,,",
-        ",No Name Co,9800000000,x@y.com,,",  # no name: rejected
-        "Bad Mail,,9800000001,not-an-email,,",  # kept as typed, not rejected
-        "Priya Shah,,9841012345,PRIYA@shah.in,,",  # identical to an earlier row: collapsed
-        "Ravi Kumar,Kumar Foods,9000000002,,,C-002",  # same name, other company: kept
+        "Ravi Kumar,Kumar Traders,9840012345,ravi@kumar.in,C-001",
+        "Ravi Kumar,Kumar Foods,9000000002,,C-002",
+        "Priya Shah,,9841012345,,",
+        ",No Name Co,9800000000,,",  # no name: never a result
+        "Bad Mail,,9800000001,not-an-email,",  # kept as typed
     ]
 )
 
@@ -56,16 +61,14 @@ async def crm_client(client, crm_session):
     fastapi_app.dependency_overrides.pop(get_contacts_db, None)
 
 
-def _csv_file(text: str, name: str = "customers.csv"):
-    return {"file": (name, text.encode("utf-8"), "text/csv")}
+def _sheet(monkeypatch, csv_text: str) -> None:
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(csv_text.encode("utf-8"))})
 
 
-async def _connect_csv(client, user, text: str, name: str = "customers.csv", **data):
+async def _connect(client, user, monkeypatch, csv_text: str = SAMPLE_CSV, **data):
+    _sheet(monkeypatch, csv_text)
     return await client.post(
-        "/api/v1/contacts/source",
-        headers=auth_headers(user),
-        files=_csv_file(text, name),
-        data=data,
+        "/api/v1/contacts/source", headers=auth_headers(user), data={"url": SHEET_URL, **data}
     )
 
 
@@ -73,33 +76,27 @@ async def _search(client, user, q: str):
     return await client.get("/api/v1/contacts/search", headers=auth_headers(user), params={"q": q})
 
 
-async def _record_count(session) -> int:
-    return (await session.execute(select(func.count()).select_from(CustomerRecord))).scalar_one()
+async def _names(client, user, q: str) -> list[str]:
+    response = await _search(client, user, q)
+    assert response.status_code == 200, response.text
+    return [item["name"] for item in response.json()["items"]]
 
 
 # --- Permissions and availability ------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_viewer_can_search_and_open_profiles_but_not_manage(crm_client, viewer_user, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
+async def test_viewer_searches_and_views_but_cannot_connect(crm_client, viewer_user, admin_user, monkeypatch):
+    assert (await _connect(crm_client, admin_user, monkeypatch)).status_code == 201
     headers = auth_headers(viewer_user)
 
-    assert (await crm_client.get("/api/v1/contacts/status", headers=headers)).status_code == 200
-    search = await _search(crm_client, viewer_user, "priya")
-    assert search.status_code == 200
-    profile = await crm_client.get(
-        f"/api/v1/contacts/{search.json()['items'][0]['id']}", headers=headers
-    )
-    assert profile.status_code == 200
+    assert (await crm_client.get("/api/v1/contacts/status", headers=headers)).json() == {"connected": True}
+    assert await _names(crm_client, viewer_user, "priya") == ["Priya Shah"]
 
     assert (await crm_client.get("/api/v1/contacts/source", headers=headers)).status_code == 403
-    assert (await _connect_csv(crm_client, viewer_user, SAMPLE_CSV)).status_code == 403
-    assert (await crm_client.post("/api/v1/contacts/source/sync", headers=headers)).status_code == 403
-    patched = await crm_client.patch(
-        "/api/v1/contacts/source", headers=headers, json={"syncIntervalMinutes": 60}
-    )
-    assert patched.status_code == 403
+    assert (await _connect(crm_client, viewer_user, monkeypatch)).status_code == 403
+    tested = await crm_client.post("/api/v1/contacts/source/test", headers=headers, data={"url": SHEET_URL})
+    assert tested.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -116,247 +113,224 @@ async def test_feature_reports_unavailable_when_not_configured(client, admin_use
     assert response.json()["error"]["code"] == "CONTACTS_NOT_CONFIGURED"
 
 
-# --- Connecting a file -----------------------------------------------------
+# --- Connection --------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_connect_file_syncs_and_reports_the_outcome(crm_client, admin_user):
-    response = await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
+async def test_connect_saves_only_the_link_and_never_returns_it(crm_client, admin_user, monkeypatch):
+    response = await _connect(crm_client, admin_user, monkeypatch)
     assert response.status_code == 201, response.text
+    assert response.json()["connected"] is True
+    assert response.json()["sourceLabel"] == "Linked spreadsheet (docs.google.com)"
+    assert "SHEET1" not in response.text
+    assert "/spreadsheets/" not in response.text
 
-    sync = response.json()["sync"]
-    assert sync["recordCount"] == 4
-    assert sync["rejected"] == 1
-    assert sync["duplicatesCollapsed"] == 1
-
-    status = response.json()["status"]
-    assert status["state"] == "OK"
-    assert status["kind"] == "UPLOAD"
-    assert status["sourceLabel"] == "customers.csv"
-    assert status["canRefresh"] is False
-    assert status["lastSyncedAt"] is not None
+    status = await crm_client.get("/api/v1/contacts/source", headers=auth_headers(admin_user))
+    assert "SHEET1" not in status.text
 
 
 @pytest.mark.asyncio
-async def test_check_shows_the_plan_and_saves_nothing(crm_client, admin_user, crm_session):
+async def test_test_connection_reports_what_it_found_and_saves_nothing(crm_client, admin_user, monkeypatch):
+    _sheet(monkeypatch, SAMPLE_CSV)
     response = await crm_client.post(
-        "/api/v1/contacts/source/check",
-        headers=auth_headers(admin_user),
-        files=_csv_file(SAMPLE_CSV),
+        "/api/v1/contacts/source/test", headers=auth_headers(admin_user), data={"url": SHEET_URL}
     )
     assert response.status_code == 200, response.text
-    totals = response.json()["totals"]
-    assert totals["valid"] == 4
-    assert totals["rejected"] == 1
-    assert totals["duplicatesCollapsed"] == 1
-    assert await _record_count(crm_session) == 0
+    assert response.json()["totals"] == {"rows": 5, "customers": 4, "skipped": 1}
+    assert response.json()["mapping"]["name"] == "Customer Name"
 
     status = await crm_client.get("/api/v1/contacts/status", headers=auth_headers(admin_user))
     assert status.json()["connected"] is False
 
 
 @pytest.mark.asyncio
-async def test_reconnecting_replaces_the_directory_without_duplicates(crm_client, admin_user, crm_session):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    assert await _record_count(crm_session) == 4
-
-    updated = "\n".join(
-        [
-            HEADER,
-            "Priya Shah,Shah Stores,9841012345,PRIYA@shah.in,,",
-            "New Person,,9000000001,,,",
-        ]
-    )
-    await _connect_csv(crm_client, admin_user, updated)
-    await _connect_csv(crm_client, admin_user, updated)  # same file again: still no duplicates
-    assert await _record_count(crm_session) == 2
-
-    assert (await _search(crm_client, admin_user, "ravi")).json()["items"] == []
-    shah = (await _search(crm_client, admin_user, "shah")).json()["items"]
-    assert [(i["name"], i["company"]) for i in shah] == [("Priya Shah", "Shah Stores")]
-    assert len((await _search(crm_client, admin_user, "new person")).json()["items"]) == 1
-
-
-@pytest.mark.asyncio
-async def test_empty_sync_keeps_the_last_good_data_and_records_the_error(crm_client, admin_user, crm_session):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-
-    blank = "Customer Name,Company Name\n,Only a company\n"
-    response = await _connect_csv(crm_client, admin_user, blank, name="blank.csv")
-    assert response.status_code == 400
-    assert "left unchanged" in response.json()["error"]["message"]
-
-    status = (await crm_client.get("/api/v1/contacts/source", headers=auth_headers(admin_user))).json()
-    assert status["state"] == "ERROR"
-    assert "left unchanged" in status["lastError"]
-    assert status["recordCount"] == 4
-    assert await _record_count(crm_session) == 4
-    assert len((await _search(crm_client, admin_user, "ravi")).json()["items"]) == 2
-
-
-@pytest.mark.asyncio
-async def test_failed_connect_does_not_replace_a_working_connection(crm_client, admin_user, crm_session):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    response = await _connect_csv(crm_client, admin_user, "Other,Thing\n1,2\n", name="other.csv")
-    assert response.status_code == 400
-    assert await _record_count(crm_session) == 4
-
-
-@pytest.mark.asyncio
-async def test_missing_name_column_asks_for_a_mapping_then_accepts_one(crm_client, admin_user):
+async def test_missing_name_column_asks_for_a_mapping_then_accepts_one(crm_client, admin_user, monkeypatch):
     text = "Client Ref,Mobile\nA1,9800000000\n"
-    refused = await _connect_csv(crm_client, admin_user, text)
-    assert refused.status_code == 400
+    refused = await _connect(crm_client, admin_user, monkeypatch, csv_text=text)
+    assert refused.status_code == 502
     assert "customer name column" in refused.json()["error"]["message"]
 
-    accepted = await _connect_csv(crm_client, admin_user, text, mapping='{"name": "Client Ref"}')
+    accepted = await _connect(crm_client, admin_user, monkeypatch, csv_text=text, mapping='{"name": "Client Ref"}')
     assert accepted.status_code == 201, accepted.text
-    assert accepted.json()["sync"]["recordCount"] == 1
+    assert await _names(crm_client, admin_user, "a1") == ["A1"]
 
 
 @pytest.mark.asyncio
-async def test_mapping_to_a_missing_column_is_explained(crm_client, admin_user):
-    response = await _connect_csv(crm_client, admin_user, SAMPLE_CSV, mapping='{"name": "Nope"}')
+async def test_saving_an_unreadable_link_keeps_the_working_one(crm_client, admin_user, monkeypatch):
+    assert (await _connect(crm_client, admin_user, monkeypatch)).status_code == 201
+
+    _serve(monkeypatch, {EXPORT_PREFIX: _ok_xlsx(b"x")})  # not a valid workbook
+    failed = await crm_client.post(
+        "/api/v1/contacts/source", headers=auth_headers(admin_user), data={"url": SHEET_URL}
+    )
+    assert failed.status_code == 502
+    assert failed.json()["error"]["code"] == "EXCEL_CONNECTION_FAILED"
+
+    _sheet(monkeypatch, SAMPLE_CSV)
+    assert await _names(crm_client, admin_user, "priya") == ["Priya Shah"]
+
+
+@pytest.mark.asyncio
+async def test_unsupported_hosts_are_refused_before_any_download(crm_client, admin_user):
+    response = await crm_client.post(
+        "/api/v1/contacts/source/test",
+        headers=auth_headers(admin_user),
+        data={"url": "https://example.com/customers.xlsx"},
+    )
     assert response.status_code == 400
-    assert "is not in the sheet any more" in response.json()["error"]["message"]
+    assert "Google Sheets, OneDrive and SharePoint" in response.json()["error"]["message"]
+
+
+# --- Live search -------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_old_xls_macro_and_fake_xlsx_are_refused(crm_client, admin_user):
-    old = await _connect_csv(crm_client, admin_user, SAMPLE_CSV, name="old.xls")
-    assert old.status_code == 400
-
-    macro = await _connect_csv(crm_client, admin_user, SAMPLE_CSV, name="macro.xlsm")
-    assert macro.status_code == 400
-
-    fake = await crm_client.post(
-        "/api/v1/contacts/source",
-        headers=auth_headers(admin_user),
-        files={"file": ("fake.xlsx", b"not really a workbook", "application/octet-stream")},
-    )
-    assert fake.status_code == 400
+async def test_search_ignores_case_extra_spaces_and_partial_names(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
+    assert await _names(crm_client, admin_user, "  RAVI    kumar  ") == ["Ravi Kumar", "Ravi Kumar"]
+    assert await _names(crm_client, admin_user, "priya") == ["Priya Shah"]
+    traders = (await _search(crm_client, admin_user, "traders kumar")).json()["items"]
+    assert [i["company"] for i in traders] == ["Kumar Traders"]
 
 
 @pytest.mark.asyncio
-async def test_empty_and_oversize_files_are_refused(crm_client, admin_user, monkeypatch):
-    empty = await _connect_csv(crm_client, admin_user, "", name="empty.csv")
-    assert empty.status_code == 400
-    assert "empty" in empty.json()["error"]["message"]
-
-    monkeypatch.setattr(settings, "CRM_IMPORT_MAX_BYTES", 50)
-    big = await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    assert big.status_code == 400
-    assert "larger than" in big.json()["error"]["message"]
+async def test_exact_matches_are_listed_before_partial_matches(crm_client, admin_user, monkeypatch):
+    text = "Customer Name,Company Name\nRavi Kumar Foods,\nRavi,\n"
+    await _connect(crm_client, admin_user, monkeypatch, csv_text=text)
+    assert await _names(crm_client, admin_user, "ravi") == ["Ravi", "Ravi Kumar Foods"]
 
 
 @pytest.mark.asyncio
-async def test_connect_needs_a_file_or_a_link_but_not_both(crm_client, admin_user):
-    nothing = await crm_client.post("/api/v1/contacts/source", headers=auth_headers(admin_user))
-    assert nothing.status_code == 400
-    assert "Choose an Excel or CSV file" in nothing.json()["error"]["message"]
-
-    both = await crm_client.post(
-        "/api/v1/contacts/source",
-        headers=auth_headers(admin_user),
-        files=_csv_file(SAMPLE_CSV),
-        data={"url": "https://docs.google.com/spreadsheets/d/abc/edit"},
-    )
-    assert both.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_uploaded_file_cannot_be_refreshed_or_scheduled(crm_client, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    headers = auth_headers(admin_user)
-
-    refresh = await crm_client.post("/api/v1/contacts/source/sync", headers=headers)
-    assert refresh.status_code == 400
-    assert "upload a new file" in refresh.json()["error"]["message"]
-
-    interval = await crm_client.patch("/api/v1/contacts/source", headers=headers, json={"syncIntervalMinutes": 60})
-    assert interval.status_code == 400
-
-
-# --- Search ----------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_search_ignores_case_extra_spaces_and_partial_names(crm_client, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-
-    spaced = (await _search(crm_client, admin_user, "  RAVI    kumar  ")).json()["items"]
-    assert [i["name"] for i in spaced] == ["Ravi Kumar", "Ravi Kumar"]
-
-    partial = (await _search(crm_client, admin_user, "shah")).json()["items"]
-    assert [i["name"] for i in partial] == ["Priya Shah"]
-
-    out_of_order = (await _search(crm_client, admin_user, "traders kumar")).json()["items"]
-    assert [i["company"] for i in out_of_order] == ["Kumar Traders"]
-
-
-@pytest.mark.asyncio
-async def test_suggestions_expose_only_name_company_and_customer_id(crm_client, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    items = (await _search(crm_client, admin_user, "ravi")).json()["items"]
-    assert items
-    for item in items:
-        assert set(item) == {"id", "name", "company", "customerRef"}
-        assert "9840" not in str(item) and "@" not in str(item)
-
-
-@pytest.mark.asyncio
-async def test_same_name_rows_are_all_offered_for_selection(crm_client, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
+async def test_same_name_rows_are_all_listed_so_the_user_chooses(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
     items = (await _search(crm_client, admin_user, "ravi kumar")).json()["items"]
-    assert len({i["id"] for i in items}) == 2
+    assert len({i["line"] for i in items}) == 2
     assert {i["company"] for i in items} == {"Kumar Traders", "Kumar Foods"}
 
 
 @pytest.mark.asyncio
-async def test_search_needs_two_characters(crm_client, admin_user):
+async def test_no_match_says_so(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
+    body = (await _search(crm_client, admin_user, "zzz unknown")).json()
+    assert body == {"found": False, "total": 0, "items": [], "truncated": False}
+
+
+@pytest.mark.asyncio
+async def test_results_are_capped_and_say_they_were_capped(crm_client, admin_user, monkeypatch):
+    rows = "\n".join(f"Acme {i:03d},Acme Group" for i in range(30))
+    await _connect(crm_client, admin_user, monkeypatch, csv_text=f"Customer Name,Company Name\n{rows}\n")
+    body = (await _search(crm_client, admin_user, "acme")).json()
+    assert body["total"] == 30
+    assert len(body["items"]) == 25
+    assert body["truncated"] is True
+
+
+@pytest.mark.asyncio
+async def test_search_needs_two_characters(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
     response = await _search(crm_client, admin_user, "r")
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 @pytest.mark.asyncio
-async def test_wildcard_characters_are_literal(crm_client, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    assert (await _search(crm_client, admin_user, "%%")).json()["items"] == []
-    assert (await _search(crm_client, admin_user, "ra_i")).json()["items"] == []
+async def test_search_reads_the_latest_sheet_every_time(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
+    assert await _names(crm_client, admin_user, "new person") == []
 
-
-# --- Profiles --------------------------------------------------------------
+    updated = SAMPLE_CSV + "\nNew Person,,9000000001,,\n"
+    _sheet(monkeypatch, updated)  # the sheet changed; no sync step exists
+    assert await _names(crm_client, admin_user, "new person") == ["New Person"]
 
 
 @pytest.mark.asyncio
-async def test_profile_shows_every_column_in_sheet_order_and_only_that_customer(crm_client, viewer_user, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    found = (await _search(crm_client, viewer_user, "priya")).json()["items"]
-    response = await crm_client.get(f"/api/v1/contacts/{found[0]['id']}", headers=auth_headers(viewer_user))
-    assert response.status_code == 200
+async def test_search_fails_clearly_when_the_sheet_cannot_be_read(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
+    _serve(monkeypatch, {EXPORT_PREFIX: httpx.Response(403)})
+    response = await _search(crm_client, admin_user, "ravi")
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "EXCEL_CONNECTION_FAILED"
+    assert "Anyone with the link" in response.json()["error"]["message"]
+    assert "items" not in response.json()
 
+
+@pytest.mark.asyncio
+async def test_search_before_a_sheet_is_connected_is_refused(crm_client, admin_user):
+    response = await _search(crm_client, admin_user, "ravi")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "EXCEL_NOT_CONNECTED"
+
+
+# --- One customer's details --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_selected_customer_shows_every_column_and_blanks_come_back_blank(
+    crm_client, viewer_user, admin_user, monkeypatch
+):
+    await _connect(crm_client, admin_user, monkeypatch)
+    found = (await _search(crm_client, viewer_user, "priya")).json()["items"][0]
+    response = await crm_client.get(
+        "/api/v1/contacts/record",
+        headers=auth_headers(viewer_user),
+        params={"line": found["line"], "name": found["name"], "company": found["company"] or ""},
+    )
+    assert response.status_code == 200, response.text
     profile = response.json()
-    assert set(profile) == {"id", "name", "company", "customerRef", "fields", "syncedAt"}
     assert [f["label"] for f in profile["fields"]] == [
         "Customer Name",
         "Company Name",
         "Mobile",
         "Email",
-        "Address",
         "Customer Code",
     ]
     values = {f["label"]: f["value"] for f in profile["fields"]}
     assert values["Customer Name"] == "Priya Shah"
-    assert values["Company Name"] == ""  # blank cells come back blank, not missing
+    assert values["Company Name"] == ""
     assert "Ravi" not in response.text and "Kumar" not in response.text
 
 
 @pytest.mark.asyncio
-async def test_unknown_or_malformed_profile_id_is_not_found(crm_client, admin_user):
-    await _connect_csv(crm_client, admin_user, SAMPLE_CSV)
-    headers = auth_headers(admin_user)
-    malformed = await crm_client.get("/api/v1/contacts/not-a-uuid", headers=headers)
-    assert malformed.status_code == 404
-    missing = await crm_client.get(f"/api/v1/contacts/{uuid.uuid4()}", headers=headers)
-    assert missing.status_code == 404
+async def test_record_is_refused_when_the_customer_changed_in_the_sheet(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
+    found = (await _search(crm_client, admin_user, "priya")).json()["items"][0]
+
+    _sheet(monkeypatch, SAMPLE_CSV.replace("Priya Shah", "Someone Else"))
+    response = await crm_client.get(
+        "/api/v1/contacts/record",
+        headers=auth_headers(admin_user),
+        params={"line": found["line"], "name": "Priya Shah"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CUSTOMER_CHANGED"
+
+
+# --- Storage -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_only_the_connection_is_stored_never_customer_rows(crm_client, crm_session, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
+    await _names(crm_client, admin_user, "ravi")
+    await _names(crm_client, admin_user, "priya")
+
+    assert set(ContactsBase.metadata.tables) == {"crm_connection"}
+    tables = (
+        await crm_session.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))
+    ).scalars().all()
+    assert "crm_connection" in tables
+    assert "crm_customer_records" not in tables
+    assert "crm_contacts" not in tables
+
+
+# --- Permissions for the Admin test --------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_admin_status_lists_sheet_and_detected_columns(crm_client, admin_user, monkeypatch):
+    await _connect(crm_client, admin_user, monkeypatch)
+    body = (await crm_client.get("/api/v1/contacts/source", headers=auth_headers(admin_user))).json()
+    assert body["state"] == "OK"
+    assert body["sheetName"] == "Customers"
+    assert body["columnMapping"]["name"] == "Customer Name"
+    assert body["connectedAt"] is not None

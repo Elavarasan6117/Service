@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -26,8 +25,7 @@ from app.core.errors import (
     validation_error_handler,
 )
 from app.core.logging import configure_logging, get_logger
-from app.crm import scheduler as crm_scheduler
-from app.crm.db import contacts_enabled, create_contacts_schema, dispose_contacts_engine
+from app.crm.db import create_contacts_schema, dispose_contacts_engine
 from app.db.session import dispose_engine
 from app.providers.registry import (
     close_providers,
@@ -54,19 +52,11 @@ async def lifespan(app: FastAPI):
     )
     # The contacts database is optional. If it is unreachable, log it and keep
     # the serviceability application running.
-    scheduler_stop = asyncio.Event()
-    scheduler_task: asyncio.Task | None = None
     try:
         await create_contacts_schema()
-        if contacts_enabled():
-            scheduler_task = asyncio.create_task(crm_scheduler.run_forever(scheduler_stop))
     except Exception as exc:  # noqa: BLE001
         logger.warning("contacts_schema_unavailable", error=type(exc).__name__)
     yield
-    scheduler_stop.set()
-    if scheduler_task is not None:
-        with suppress(Exception):
-            await asyncio.wait_for(scheduler_task, timeout=5)
     logger.info("application_stopping")
     await close_providers()
     await close_redis()

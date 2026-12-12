@@ -85,13 +85,13 @@ async def create_contacts_schema() -> None:
     if not contacts_enabled():
         return
     from app.crm.models import ContactsBase
-    from app.crm.source import get_source
+    from app.crm.source import get_connection
 
     async with _get_engine().begin() as conn:
         await conn.run_sync(ContactsBase.metadata.create_all)
-    # The directory always has exactly one source row. Create it on first start.
+    # The connection settings always have exactly one row. Create it on first start.
     async with get_contacts_sessionmaker()() as session:
-        await get_source(session)
+        await get_connection(session)
 
 
 async def dispose_contacts_engine() -> None:
