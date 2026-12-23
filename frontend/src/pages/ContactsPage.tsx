@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { api, ApiError } from '../api/client'
 import { SheetConnection } from '../components/SheetConnection'
+import { validCoordinates } from '../lib/coordinates'
 import { messageOf } from '../lib/format'
 import type { ConnectionStatus, CustomerProfile, SearchItem, SearchResult } from '../types/contacts'
 
@@ -37,6 +38,56 @@ export function ContactsPage({ canManage }: Props) {
   const [recordError, setRecordError] = useState<string | null>(null)
 
   const requestSeq = useRef(0)
+  const navigate = useNavigate()
+
+  // The app's customer record (by Customer ID) that holds the saved map location.
+  // Set only when that record exists and has valid coordinates; otherwise the
+  // "View on Map" button is not shown.
+  const [mapCustomerId, setMapCustomerId] = useState<string | null>(null)
+
+  useEffect(() => {
+    setMapCustomerId(null)
+    const ref = profile?.customerRef?.trim()
+    if (!ref) return
+    let cancelled = false
+    api
+      .listCustomers({ q: ref, page_size: 50 })
+      .then((page) => {
+        if (cancelled) return
+        const match = page.items.find(
+          (customer) => customer.customerCode.trim().toLowerCase() === ref.toLowerCase(),
+        )
+        if (match && validCoordinates(match.latitude, match.longitude)) {
+          setMapCustomerId(match.id)
+        }
+      })
+      .catch(() => {
+        // Lookup failure only hides the button. The customer details still show.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [profile])
+
+  // "View on Map": the sheet's own latitude/longitude wins. Otherwise the app's
+  // customer record, matched by Customer ID, is used when it has a saved location.
+  const sheetPoint = profile ? validCoordinates(profile.coordinates?.latitude, profile.coordinates?.longitude) : null
+  const viewOnMap =
+    sheetPoint && profile
+      ? () =>
+          navigate('/dashboard', {
+            state: {
+              focus: {
+                name: profile.name,
+                address: profile.fields.find((field) => /address/i.test(field.label))?.value || null,
+                latitude: sheetPoint.latitude,
+                longitude: sheetPoint.longitude,
+              },
+            },
+          })
+      : mapCustomerId
+        ? () => navigate(`/dashboard?customer=${encodeURIComponent(mapCustomerId)}`)
+        : undefined
 
   // Admins can connect or change the sheet link from here, without leaving the page.
   const [connection, setConnection] = useState<ConnectionStatus | null>(null)
@@ -251,14 +302,22 @@ export function ContactsPage({ canManage }: Props) {
             </div>
           )}
           {recordError && <div className="alert alert--error">{recordError}</div>}
-          {profile && !loadingRecord && <CustomerDetails profile={profile} />}
+          {profile && !loadingRecord && (
+            <CustomerDetails profile={profile} onViewOnMap={viewOnMap} />
+          )}
         </div>
       </div>
     </main>
   )
 }
 
-function CustomerDetails({ profile }: { profile: CustomerProfile }) {
+function CustomerDetails({
+  profile,
+  onViewOnMap,
+}: {
+  profile: CustomerProfile
+  onViewOnMap?: () => void
+}) {
   return (
     <section className="profile" aria-labelledby="profile-title">
       <header className="profile__header">
@@ -270,6 +329,11 @@ function CustomerDetails({ profile }: { profile: CustomerProfile }) {
         </div>
         <div className="grow" />
         {profile.customerRef && <span className="profile__badge">Customer ID {profile.customerRef}</span>}
+        {onViewOnMap && (
+          <button type="button" className="btn btn--sm" onClick={onViewOnMap}>
+            View on Map
+          </button>
+        )}
       </header>
 
       <dl className="profile__grid">

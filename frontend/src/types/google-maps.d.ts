@@ -38,6 +38,7 @@ declare global {
       getZoom(): number | undefined
       setZoom(zoom: number): void
       fitBounds(bounds: LatLngBounds, padding?: number): void
+      setCenter(latLng: LatLngLiteral): void
     }
 
     const event: {
@@ -115,6 +116,24 @@ declare global {
 
     class LatLngBounds {
       extend(point: LatLngLiteral): void
+    }
+
+    interface CircleOptions {
+      map?: Map
+      center: LatLngLiteral
+      radius: number
+      strokeColor?: string
+      strokeOpacity?: number
+      strokeWeight?: number
+      fillColor?: string
+      fillOpacity?: number
+      clickable?: boolean
+      zIndex?: number
+    }
+
+    class Circle {
+      constructor(options: CircleOptions)
+      setMap(map: Map | null): void
     }
 
     enum SymbolPath {

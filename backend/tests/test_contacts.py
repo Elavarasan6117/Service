@@ -334,3 +334,36 @@ async def test_admin_status_lists_sheet_and_detected_columns(crm_client, admin_u
     assert body["sheetName"] == "Customers"
     assert body["columnMapping"]["name"] == "Customer Name"
     assert body["connectedAt"] is not None
+
+
+# --- Map location from the sheet -------------------------------------------------
+
+
+COORD_CSV = "\n".join(
+    [
+        "Customer Name,Company Name,Customer Code,Latitude,Longitude",
+        "Apollo Tyres 2,Apollo,C-900,13.0214375,80.1756875",
+        "Blank Coords,,C-901,,",
+        "Out Of Range,,C-902,95.0,80.0",
+        "Placeholder,,C-903,0,0",
+    ]
+)
+
+
+@pytest.mark.asyncio
+async def test_record_returns_valid_sheet_coordinates_only(crm_client, admin_user, viewer_user, monkeypatch):
+    assert (await _connect(crm_client, admin_user, monkeypatch, COORD_CSV)).status_code == 201
+    headers = auth_headers(viewer_user)
+
+    async def record(name: str, line: int, company: str | None = "Apollo"):
+        params = {"line": line, "name": name}
+        if company is not None:
+            params["company"] = company
+        return (await crm_client.get("/api/v1/contacts/record", headers=headers, params=params)).json()
+
+    good = await record("Apollo Tyres 2", 2)
+    assert good["coordinates"] == {"latitude": 13.0214375, "longitude": 80.1756875}
+
+    assert (await record("Blank Coords", 3, None))["coordinates"] is None
+    assert (await record("Out Of Range", 4, None))["coordinates"] is None
+    assert (await record("Placeholder", 5, None))["coordinates"] is None

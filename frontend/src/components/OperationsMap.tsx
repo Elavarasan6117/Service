@@ -17,9 +17,24 @@ interface Props {
   onMapClick?: (latitude: number, longitude: number) => void
   editorPoints: { id: string; latitude: number; longitude: number; kind: 'warehouse' | 'service' }[]
   onEditorDragEnd?: (id: string, latitude: number, longitude: number) => void
+  /** Customer to centre on and highlight. Existing markers are not changed. */
+  focusCustomer?: FocusedCustomer | null
+  onClearFocus?: () => void
 }
 
 type MarkerEntry = { marker: google.maps.Marker; info?: google.maps.InfoWindow }
+
+/** A customer the dashboard was asked to show (from the Customer Directory). */
+export interface FocusedCustomer {
+  /** Null for a customer that exists only in the Excel sheet. */
+  id: string | null
+  name: string
+  address: string | null
+  latitude: number
+  longitude: number
+}
+
+const FOCUS_ZOOM = 16
 
 let googleMapsPromise: Promise<void> | null = null
 
@@ -95,8 +110,12 @@ export function OperationsMap({
   onMapClick,
   editorPoints,
   onEditorDragEnd,
+  focusCustomer = null,
+  onClearFocus,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const focusHighlightRef = useRef<{ marker: google.maps.Marker; halo: google.maps.Circle; info: google.maps.InfoWindow } | null>(null)
+  const hadFocusRef = useRef(false)
   const mapRef = useRef<google.maps.Map | null>(null)
   const initialMapViewRef = useRef({
     center: { lat: data?.center.latitude ?? 13.0827, lng: data?.center.longitude ?? 80.2707 },
@@ -191,6 +210,10 @@ export function OperationsMap({
       draftMarkerRef.current?.setMap(null)
       draftInfoRef.current?.close()
       for (const marker of editorMarkers.values()) marker.setMap(null)
+      focusHighlightRef.current?.marker.setMap(null)
+      focusHighlightRef.current?.halo.setMap(null)
+      focusHighlightRef.current?.info.close()
+      focusHighlightRef.current = null
       staticMarkersRef.current = []
       focusMarkersRef.current = []
       focusLinesRef.current = []
@@ -298,6 +321,60 @@ export function OperationsMap({
     map.panTo(position)
     if ((map.getZoom() ?? 0) < 16) map.setZoom(16)
   }, [draftPoint, draggable, mapReady, routePreview?.destinationAddress])
+
+  // Customer from the Directory: centre, zoom, highlight and open its popup.
+  // Runs only after the map has initialised (mapReady), so the marker is never
+  // lost to a race with map creation. Clearing the focus restores the default view.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const previous = focusHighlightRef.current
+    if (previous) {
+      previous.marker.setMap(null)
+      previous.halo.setMap(null)
+      previous.info.close()
+      focusHighlightRef.current = null
+    }
+    if (!focusCustomer) {
+      if (hadFocusRef.current) {
+        map.setCenter(initialMapViewRef.current.center)
+        map.setZoom(initialMapViewRef.current.zoom)
+      }
+      hadFocusRef.current = false
+      return
+    }
+    hadFocusRef.current = true
+    const position = { lat: focusCustomer.latitude, lng: focusCustomer.longitude }
+    const halo = new window.google!.maps.Circle({
+      map,
+      center: position,
+      radius: 45,
+      strokeColor: '#F59E0B',
+      strokeWeight: 2,
+      strokeOpacity: 0.9,
+      fillColor: '#F59E0B',
+      fillOpacity: 0.22,
+      clickable: false,
+      zIndex: 1150,
+    })
+    const marker = new window.google!.maps.Marker({
+      map,
+      position,
+      title: focusCustomer.name,
+      zIndex: 1200,
+      icon: markerIcon('#F59E0B', 14),
+    })
+    const info = new window.google!.maps.InfoWindow({
+      content: `<strong>${escapeHtml(focusCustomer.name)}</strong>${focusCustomer.address ? `<br/>${escapeHtml(focusCustomer.address)}` : ''}<br/>Latitude ${focusCustomer.latitude.toFixed(6)}, Longitude ${focusCustomer.longitude.toFixed(6)}`,
+    })
+    marker.addListener('click', () => info.open({ map, anchor: marker }))
+    focusHighlightRef.current = { marker, halo, info }
+    map.setCenter(position)
+    map.setZoom(FOCUS_ZOOM)
+    info.open({ map, anchor: marker })
+    // On phones the map is usually below the fold; bring it into view.
+    containerRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+  }, [focusCustomer, mapReady])
 
   useEffect(() => {
     const map = mapRef.current
@@ -579,6 +656,18 @@ export function OperationsMap({
           <button type="button" className="btn btn--secondary btn--sm" onClick={() => fitPreviewRoutes('ALL')}>Fit visible routes</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!hasRouteGeometry('WAREHOUSE')} onClick={() => fitPreviewRoutes('WAREHOUSE')}>Zoom Warehouse route</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!hasRouteGeometry('CUSTOMER')} onClick={() => fitPreviewRoutes('CUSTOMER')}>Zoom Customer route</button>
+        </div>
+      )}
+      {focusCustomer && (
+        <div className="map-focus-banner" role="status">
+          <span className="map-focus-banner__text">
+            Showing <strong>{focusCustomer.name}</strong>
+          </span>
+          {onClearFocus && (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={onClearFocus}>
+              Back to full map
+            </button>
+          )}
         </div>
       )}
       {mapError && <div className="map-error" role="alert">{mapError}</div>}

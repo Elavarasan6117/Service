@@ -15,6 +15,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [restoring, setRestoring] = useState(true)
   const [streamConnected, setStreamConnected] = useState(false)
+  // Mobile/tablet navigation drawer. Has no effect on desktop widths.
+  const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
     // A page reload should not force a re-login: the refresh token in storage
@@ -24,6 +26,30 @@ export default function App() {
       setRestoring(false)
     })
   }, [])
+
+  // While the drawer is open: Escape closes it, the page behind does not scroll,
+  // and widening the window back to desktop closes it.
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    const desktop = window.matchMedia('(min-width: 1025px)')
+    const onWide = () => {
+      if (desktop.matches) setMenuOpen(false)
+    }
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.addEventListener('keydown', onKey)
+    desktop.addEventListener('change', onWide)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', onKey)
+      desktop.removeEventListener('change', onWide)
+    }
+  }, [menuOpen])
+
+  const closeMenu = () => setMenuOpen(false)
 
   if (restoring) {
     return (
@@ -46,18 +72,39 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
+        <button
+          type="button"
+          className="topbar__menu-btn"
+          aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          aria-expanded={menuOpen}
+          aria-controls="primary-nav"
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          <span aria-hidden="true">{menuOpen ? '✕' : '☰'}</span>
+        </button>
         <span className="topbar__title">CHENNAI SERVICEABILITY OPERATIONS</span>
-        <nav className="topbar__nav">
-          <NavLink to="/" end>Route Planner</NavLink>
-          <NavLink to="/dashboard">
+        <nav id="primary-nav" className={`topbar__nav${menuOpen ? ' topbar__nav--open' : ''}`} aria-label="Main navigation">
+          <div className="topbar__drawer-head">
+            <span>Menu</span>
+            <button type="button" className="topbar__menu-close" aria-label="Close navigation menu" onClick={closeMenu}>
+              <span aria-hidden="true">✕</span>
+            </button>
+          </div>
+          <NavLink to="/" end onClick={closeMenu}>Route Planner</NavLink>
+          <NavLink to="/dashboard" onClick={closeMenu}>
             Dashboard
           </NavLink>
-          <NavLink to="/locations">Locations</NavLink>
+          <NavLink to="/locations" onClick={closeMenu}>Locations</NavLink>
           {(can('CONTACTS_MANAGE') || can('CONTACTS_SEARCH_BASIC')) && (
-            <NavLink to="/contacts">Customer Directory</NavLink>
+            <NavLink to="/contacts" onClick={closeMenu}>Customer Directory</NavLink>
           )}
-          {can('CONFIG_READ') && <NavLink to="/admin">Administration</NavLink>}
+          {can('CONFIG_READ') && <NavLink to="/admin" onClick={closeMenu}>Administration</NavLink>}
+          <div className="topbar__drawer-user">
+            {user.fullName}
+            <span className="topbar__role">{user.role.replace(/_/g, ' ')}</span>
+          </div>
         </nav>
+        {menuOpen && <div className="topbar__overlay" aria-hidden="true" onClick={closeMenu} />}
         <div className="topbar__spacer" />
         <span
           className={`stream-pill${streamConnected ? '' : ' stream-pill--down'}`}

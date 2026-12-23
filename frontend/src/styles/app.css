@@ -130,6 +130,28 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: rgba(255, 255, 255, 0.7);
 }
 
+/* Hamburger menu pieces. Hidden on desktop; shown by the tablet/phone block below. */
+.topbar__menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.topbar__menu-btn:focus-visible,
+.topbar__menu-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.topbar__drawer-head,
+.topbar__drawer-user,
+.topbar__overlay { display: none; }
+
 .stream-pill {
   display: inline-flex;
   align-items: center;
@@ -457,6 +479,25 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .map-destination--active { border-color: #4285f4; box-shadow: inset 0 3px #4285f4; }
 .map-destination__name { overflow: hidden; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .map-destination__detail { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.map-focus-banner {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 850;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100% - 28px));
+  padding: 8px 10px 8px 12px;
+  background: var(--surface);
+  border: 1px solid #F59E0B;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.map-focus-banner__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) { .map-focus-banner { top: 8px; left: 8px; max-width: calc(100% - 16px); } }
+
 .map-error {
   position: absolute;
   inset: 50% 18px auto;
@@ -733,25 +774,100 @@ table.data tbody tr:last-child td { border-bottom: none; }
 /* ---------------------------------------------------------------------------
    Phone and small-tablet layout. Desktop rules above are unchanged.
    --------------------------------------------------------------------------- */
-@media (max-width: 800px) {
+/* Tablet and phone: the navigation becomes a slide-in drawer behind a hamburger
+   button. Desktop (above 1024px) keeps the horizontal bar unchanged. */
+@media (max-width: 1024px) {
+  .app { overflow-x: clip; }
   .topbar {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 10px 12px;
-    gap: 8px 12px;
+    padding: 0 12px;
+    gap: 12px;
   }
-  .topbar__title { font-size: 13px; flex: 1 1 100%; }
+  .topbar__menu-btn { display: inline-flex; }
+  .topbar__title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+  }
   .topbar__nav {
-    margin-left: 0;
-    flex: 1 1 100%;
-    overflow-x: auto;
-    flex-wrap: nowrap;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 2px;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1101;
+    width: min(82vw, 300px);
+    margin: 0;
+    padding: 12px;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+    background: var(--brand-solid);
+    box-shadow: var(--shadow);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 0.25s ease, visibility 0.25s ease;
   }
-  .topbar__nav a { white-space: nowrap; padding: 6px 10px; font-size: 13px; }
+  .topbar__nav--open { transform: translateX(0); visibility: visible; }
+  .topbar__nav a {
+    display: block;
+    padding: 12px 14px;
+    font-size: 15px;
+    white-space: normal;
+  }
+  .topbar__drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 4px 12px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+    font-weight: 650;
+    font-size: 15px;
+  }
+  .topbar__menu-close {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: #fff;
+    font-size: 18px;
+    cursor: pointer;
+  }
+  .topbar__drawer-user {
+    display: block;
+    margin-top: auto;
+    padding: 14px 14px 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.18);
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .topbar__overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 1100;
+    background: rgba(15, 23, 42, 0.45);
+    animation: topbar-fade 0.25s ease;
+  }
   .topbar__spacer { display: none; }
   .topbar__user { font-size: 12px; }
+}
+
+@media (max-width: 600px) {
+  .topbar { flex-wrap: nowrap; }
+  .topbar__user { display: none; }
+}
+
+@keyframes topbar-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar__nav, .topbar__overlay { transition: none; animation: none; }
 }
 
 @media (max-width: 600px) {

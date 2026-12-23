@@ -1,4 +1,4 @@
-// Types for the Customer Directory. These mirror the responses in
+﻿// Types for the Customer Directory. These mirror the responses in
 // backend/app/crm/router.py, source.py and service.py. The Excel sheet is the
 // only source: nothing here is stored by the application.
 
@@ -28,6 +28,8 @@ export interface CustomerProfile {
   company: string | null
   customerRef: string | null
   fields: ProfileField[]
+  // Latitude and longitude from the sheet row, when both are present and valid.
+  coordinates: { latitude: number; longitude: number } | null
 }
 
 // What regular users see: whether an Excel sheet is connected.

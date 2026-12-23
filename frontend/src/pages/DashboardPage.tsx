@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 
 import { api, ApiError } from '../api/client'
 import { CustomerForm } from '../components/CustomerForm'
-import { OperationsMap } from '../components/OperationsMap'
+import { OperationsMap, type FocusedCustomer } from '../components/OperationsMap'
+import { validCoordinates } from '../lib/coordinates'
 import { RoutePreviewPanel } from '../components/RoutePreviewPanel'
 import { QuickAddLocationForm } from '../components/QuickAddLocationForm'
 import { ServiceabilityResultPanel } from '../components/ServiceabilityResultPanel'
@@ -26,6 +27,22 @@ interface Props {
   canManageWarehouses: boolean
   canManageServiceLocations: boolean
   onStreamState: (connected: boolean) => void
+}
+
+// A customer passed from the Customer Directory in router state (sheet coordinates).
+// Only a name and a valid latitude/longitude are accepted.
+function focusFromRouteState(state: unknown): FocusedCustomer | null {
+  const focus = (state as { focus?: Partial<FocusedCustomer> } | null)?.focus
+  if (!focus || typeof focus.name !== 'string') return null
+  const point = validCoordinates(focus.latitude, focus.longitude)
+  if (!point) return null
+  return {
+    id: null,
+    name: focus.name,
+    address: typeof focus.address === 'string' && focus.address.trim() ? focus.address : null,
+    latitude: point.latitude,
+    longitude: point.longitude,
+  }
 }
 
 export function DashboardPage({
@@ -85,6 +102,70 @@ export function DashboardPage({
   const [routeTargetCustomerId, setRouteTargetCustomerId] = useState<string | null>(null)
   const [routeRefreshRevision, setRouteRefreshRevision] = useState(0)
   const routeRequestId = useRef(0)
+
+  // ?customer=<id> comes from the Customer Directory's "View on Map". Only the
+  // ID travels in the URL; the coordinates are read from the saved customer.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const focusParam = searchParams.get('customer')
+  const [focusCustomer, setFocusCustomer] = useState<FocusedCustomer | null>(null)
+  const [focusError, setFocusError] = useState<string | null>(null)
+  const location = useLocation()
+  const routeFocus = useMemo(() => focusFromRouteState(location.state), [location.state])
+
+  useEffect(() => {
+    if (!focusParam) {
+      // Sheet customers arrive in router state. Anything else means no focus.
+      setFocusCustomer(routeFocus)
+      setFocusError(null)
+      return
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(focusParam)) {
+      setFocusCustomer(null)
+      setFocusError('This customer link is not valid. Search for the customer again in the Customer Directory.')
+      return
+    }
+    let cancelled = false
+    setFocusError(null)
+    api
+      .getCustomer(focusParam)
+      .then((customer) => {
+        if (cancelled) return
+        const point = validCoordinates(customer.latitude, customer.longitude)
+        if (!point) {
+          setFocusCustomer(null)
+          setFocusError(`${customer.customerName} does not have a valid map location saved.`)
+          return
+        }
+        setFocusCustomer({
+          id: customer.id,
+          name: customer.customerName,
+          address: customer.formattedAddress ?? customer.address,
+          latitude: point.latitude,
+          longitude: point.longitude,
+        })
+      })
+      .catch((exception: unknown) => {
+        if (cancelled) return
+        setFocusCustomer(null)
+        setFocusError(
+          exception instanceof ApiError ? exception.message : 'The customer location could not be loaded. Please try again.',
+        )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [focusParam, routeFocus])
+
+  const clearFocus = useCallback(() => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        next.delete('customer')
+        return next
+      },
+      { replace: true },
+    )
+  }, [setSearchParams])
   const destinationLatitude = draftPoint?.latitude ?? null
   const destinationLongitude = draftPoint?.longitude ?? null
   const destinationAddress = activeCustomer?.formattedAddress ?? activeCustomer?.address ?? selectedLocation?.address ?? null
@@ -455,7 +536,17 @@ export function DashboardPage({
             </span>
           </div>
           <div className="card__body card__body--flush">
+            {focusError && (
+              <div className="alert alert--error" role="alert" style={{ margin: 12 }}>
+                {focusError}{' '}
+                <button type="button" className="btn btn--secondary btn--sm" onClick={clearFocus}>
+                  Back to full map
+                </button>
+              </div>
+            )}
             <OperationsMap
+              focusCustomer={focusCustomer}
+              onClearFocus={clearFocus}
               data={mapData}
               result={result}
               draftPoint={draftPoint}
