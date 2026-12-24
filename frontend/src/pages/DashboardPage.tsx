@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { api, ApiError } from '../api/client'
 import { CustomerForm } from '../components/CustomerForm'
-import { OperationsMap } from '../components/OperationsMap'
+import { OperationsMap, type FocusedCustomer } from '../components/OperationsMap'
+import { validCoordinates } from '../lib/coordinates'
 import { RoutePreviewPanel } from '../components/RoutePreviewPanel'
 import { QuickAddLocationForm } from '../components/QuickAddLocationForm'
 import { ServiceabilityResultPanel } from '../components/ServiceabilityResultPanel'
@@ -26,6 +27,22 @@ interface Props {
   canManageWarehouses: boolean
   canManageServiceLocations: boolean
   onStreamState: (connected: boolean) => void
+}
+
+// A customer passed from the Customer Directory in router state (sheet coordinates).
+// Only a name and a valid latitude/longitude are accepted.
+function focusFromRouteState(state: unknown): FocusedCustomer | null {
+  const focus = (state as { focus?: Partial<FocusedCustomer> } | null)?.focus
+  if (!focus || typeof focus.name !== 'string') return null
+  const point = validCoordinates(focus.latitude, focus.longitude)
+  if (!point) return null
+  return {
+    id: null,
+    name: focus.name,
+    address: typeof focus.address === 'string' && focus.address.trim() ? focus.address : null,
+    latitude: point.latitude,
+    longitude: point.longitude,
+  }
 }
 
 export function DashboardPage({
@@ -85,6 +102,16 @@ export function DashboardPage({
   const [routeTargetCustomerId, setRouteTargetCustomerId] = useState<string | null>(null)
   const [routeRefreshRevision, setRouteRefreshRevision] = useState(0)
   const routeRequestId = useRef(0)
+
+  // The customer chosen in the Customer Directory. Its latitude and longitude come
+  // from the linked sheet and arrive in router state; the app database is not used.
+  const location = useLocation()
+  const navigate = useNavigate()
+  const focusCustomer = useMemo(() => focusFromRouteState(location.state), [location.state])
+
+  const clearFocus = useCallback(() => {
+    navigate('/dashboard', { replace: true })
+  }, [navigate])
   const destinationLatitude = draftPoint?.latitude ?? null
   const destinationLongitude = draftPoint?.longitude ?? null
   const destinationAddress = activeCustomer?.formattedAddress ?? activeCustomer?.address ?? selectedLocation?.address ?? null
@@ -456,6 +483,8 @@ export function DashboardPage({
           </div>
           <div className="card__body card__body--flush">
             <OperationsMap
+              focusCustomer={focusCustomer}
+              onClearFocus={clearFocus}
               data={mapData}
               result={result}
               draftPoint={draftPoint}

@@ -1,0 +1,10 @@
+RewriteEngine On
+RewriteBase /
+
+# Serve real files and folders as they are.
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Everything else goes to the app, which handles its own pages.
+RewriteRule ^ index.html [L]

@@ -1,0 +1,31 @@
+# =============================================================================
+# Hostinger VPS overlay.
+#
+# Adds ONE service, Caddy, which terminates HTTPS on ports 80/443 and forwards
+# to the existing nginx container. Every original service is unchanged.
+#
+# Used as:
+#   docker compose -f docker-compose.yml -f hostinger/docker-compose.hostinger.yml up -d
+# (hostinger/deploy.sh does this for you.)
+# =============================================================================
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: svc-caddy
+    restart: unless-stopped
+    env_file: [.env]          # provides APP_DOMAIN to the Caddyfile
+    depends_on: [nginx]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"         # HTTP/3
+    volumes:
+      - ./hostinger/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data       # issued certificates. Keep this volume.
+      - caddyconfig:/config
+    networks: [svcnet]
+
+volumes:
+  caddydata:
+  caddyconfig:

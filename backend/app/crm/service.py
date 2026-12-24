@@ -1,4 +1,4 @@
-"""Customer lookup in the connected Excel sheet. Nothing here is stored.
+﻿"""Customer lookup in the connected Excel sheet. Nothing here is stored.
 
 Rules
   * The sheet is read for every search and kept only for that request.
@@ -11,6 +11,7 @@ Rules
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -167,12 +168,42 @@ def public_row(row: Row) -> dict[str, Any]:
     return {"line": row.line, "name": row.name, "company": row.company, "customerRef": row.customer_ref}
 
 
+LATITUDE_HEADERS = {"latitude", "lat"}
+LONGITUDE_HEADERS = {"longitude", "lng", "long", "lon"}
+
+
+def coordinates(fields: tuple[tuple[str, str], ...]) -> dict[str, float] | None:
+    """Latitude and longitude from the sheet row, or None when they are missing or invalid.
+
+    Only the column headers are matched (Latitude / Longitude, Lat / Long, and so on).
+    Values must be real numbers inside the WGS84 range. 0,0 is treated as a placeholder.
+    """
+    lat_text = lng_text = None
+    for header, value in fields:
+        key = _norm_header(header)
+        if lat_text is None and key in LATITUDE_HEADERS:
+            lat_text = value
+        elif lng_text is None and key in LONGITUDE_HEADERS:
+            lng_text = value
+    try:
+        latitude = float(str(lat_text).strip())
+        longitude = float(str(lng_text).strip())
+    except ValueError:
+        return None
+    if not (math.isfinite(latitude) and math.isfinite(longitude)):
+        return None
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180) or (latitude == 0 and longitude == 0):
+        return None
+    return {"latitude": latitude, "longitude": longitude}
+
+
 def profile(row: Row) -> dict[str, Any]:
     return {
         "name": row.name,
         "company": row.company,
         "customerRef": row.customer_ref,
         "fields": [{"label": label, "value": value} for label, value in row.fields],
+        "coordinates": coordinates(row.fields),
     }
 
 

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { api, ApiError } from '../api/client'
 import { SheetConnection } from '../components/SheetConnection'
+import { validCoordinates } from '../lib/coordinates'
 import { messageOf } from '../lib/format'
 import type { ConnectionStatus, CustomerProfile, SearchItem, SearchResult } from '../types/contacts'
 
@@ -37,6 +38,24 @@ export function ContactsPage({ canManage }: Props) {
   const [recordError, setRecordError] = useState<string | null>(null)
 
   const requestSeq = useRef(0)
+  const navigate = useNavigate()
+
+  // "View on Map" uses only the latitude and longitude read from the linked sheet.
+  const sheetPoint = profile ? validCoordinates(profile.coordinates?.latitude, profile.coordinates?.longitude) : null
+  const viewOnMap =
+    sheetPoint && profile
+      ? () =>
+          navigate('/dashboard', {
+            state: {
+              focus: {
+                name: profile.name,
+                address: profile.fields.find((field) => /address/i.test(field.label))?.value || null,
+                latitude: sheetPoint.latitude,
+                longitude: sheetPoint.longitude,
+              },
+            },
+          })
+      : undefined
 
   // Admins can connect or change the sheet link from here, without leaving the page.
   const [connection, setConnection] = useState<ConnectionStatus | null>(null)
@@ -251,14 +270,22 @@ export function ContactsPage({ canManage }: Props) {
             </div>
           )}
           {recordError && <div className="alert alert--error">{recordError}</div>}
-          {profile && !loadingRecord && <CustomerDetails profile={profile} />}
+          {profile && !loadingRecord && (
+            <CustomerDetails profile={profile} onViewOnMap={viewOnMap} />
+          )}
         </div>
       </div>
     </main>
   )
 }
 
-function CustomerDetails({ profile }: { profile: CustomerProfile }) {
+function CustomerDetails({
+  profile,
+  onViewOnMap,
+}: {
+  profile: CustomerProfile
+  onViewOnMap?: () => void
+}) {
   return (
     <section className="profile" aria-labelledby="profile-title">
       <header className="profile__header">
@@ -270,6 +297,11 @@ function CustomerDetails({ profile }: { profile: CustomerProfile }) {
         </div>
         <div className="grow" />
         {profile.customerRef && <span className="profile__badge">Customer ID {profile.customerRef}</span>}
+        {onViewOnMap && (
+          <button type="button" className="btn btn--sm" onClick={onViewOnMap}>
+            View on Map
+          </button>
+        )}
       </header>
 
       <dl className="profile__grid">
