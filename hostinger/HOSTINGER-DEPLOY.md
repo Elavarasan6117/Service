@@ -8,10 +8,24 @@ This guide takes the project from a zip file to a live HTTPS site on a Hostinger
 
 ## 0. Which Hostinger plan
 
-| Plan | Works? | Why |
+| Plan | Can host the full app? | Why |
 |---|---|---|
-| Shared web hosting | **No** | Shared hosting cannot run the Python API, PostgreSQL with PostGIS, or Redis. |
+| Shared web hosting | **Frontend only** | It can serve the static frontend when the API, database and Redis run elsewhere (for example, on Render). It cannot run this project's full backend stack. |
 | **VPS (KVM) with Docker** | **Yes** | Full Linux server. The app runs as Docker containers. |
+
+### 0.1 Shared hosting with a Render backend
+
+For Hostinger shared hosting, build the frontend package on your PC and upload its contents. Keep the API on Render.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File hostinger\build-shared-hosting.ps1 `
+  -BackendApiUrl "https://YOUR-BACKEND.onrender.com/api/v1" `
+  -GoogleBrowserKey "YOUR_RESTRICTED_BROWSER_KEY"
+```
+
+The script writes the generated site to `hostinger\shared-hosting-upload\`. Upload **the contents of that folder**, including the hidden `.htaccess`, to the Hostinger domain's document root. Set Render's backend `CORS_ORIGINS` to the exact HTTPS origin of the Hostinger site, and allow that origin in the browser key's HTTP referrer restriction.
+
+After a frontend change, run the build command again and upload the new folder contents so Hostinger serves the updated bundle. Replacing the old asset files also avoids stale JavaScript being served by cache.
 
 Size the VPS at least **4 vCPU, 8 GB RAM, 60 GB SSD**, as in `docs/05-deployment-runbook.md` section 1.1. A smaller plan can run a demo, but production needs the larger one.
 
