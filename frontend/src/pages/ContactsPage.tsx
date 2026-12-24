@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import { api, ApiError } from '../api/client'
 import { SheetConnection } from '../components/SheetConnection'
-import { validCoordinates } from '../lib/coordinates'
+import { coordinatesFromFields, validCoordinates } from '../lib/coordinates'
 import { messageOf } from '../lib/format'
 import type { ConnectionStatus, CustomerProfile, SearchItem, SearchResult } from '../types/contacts'
 
@@ -40,8 +40,12 @@ export function ContactsPage({ canManage }: Props) {
   const requestSeq = useRef(0)
   const navigate = useNavigate()
 
-  // "View on Map" uses only the latitude and longitude read from the linked sheet.
-  const sheetPoint = profile ? validCoordinates(profile.coordinates?.latitude, profile.coordinates?.longitude) : null
+  // "View on Map" uses only the latitude and longitude read from the linked sheet:
+  // the server's values, or the sheet's Latitude and Longitude text shown on the record.
+  const sheetPoint = profile
+    ? validCoordinates(profile.coordinates?.latitude, profile.coordinates?.longitude) ??
+      coordinatesFromFields(profile.fields)
+    : null
   const viewOnMap =
     sheetPoint && profile
       ? () =>
