@@ -299,11 +299,6 @@ function CustomerDetails({
         </div>
         <div className="grow" />
         {profile.customerRef && <span className="profile__badge">Customer ID {profile.customerRef}</span>}
-        {onViewOnMap && (
-          <button type="button" className="btn btn--sm" onClick={onViewOnMap}>
-            View on Map
-          </button>
-        )}
       </header>
 
       <dl className="profile__grid">
@@ -314,6 +309,14 @@ function CustomerDetails({
           </div>
         ))}
       </dl>
+
+      {onViewOnMap && (
+        <div className="profile__actions">
+          <button type="button" className="btn" onClick={onViewOnMap}>
+            View on Map
+          </button>
+        </div>
+      )}
     </section>
   )
 }
