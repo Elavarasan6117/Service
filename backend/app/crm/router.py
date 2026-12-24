@@ -88,6 +88,7 @@ async def record(
     line: Annotated[int, Query(ge=1)],
     name: Annotated[str, Query(min_length=1, max_length=255)],
     company: Annotated[str | None, Query(max_length=255)] = None,
+    customer_ref: Annotated[str | None, Query(max_length=64)] = None,
 ) -> dict[str, Any]:
     """The complete row for one selected customer, read from the sheet now.
 
@@ -96,7 +97,7 @@ async def record(
     """
     _, _, rows = await source.read_connected(session)
     row = service.find_row(rows, line)
-    if row is None or not service.same_customer(row, name, company):
+    if row is None or not service.same_customer(row, name, company, customer_ref):
         raise source.StaleSelectionError()
     return service.profile(row)
 

@@ -159,7 +159,10 @@ def find_row(rows: list[Row], line: int) -> Row | None:
     return next((r for r in rows if r.line == line), None)
 
 
-def same_customer(row: Row, name: str, company: str | None) -> bool:
+def same_customer(row: Row, name: str, company: str | None, customer_ref: str | None = None) -> bool:
+    """True when the row still holds the selected customer: name, company and, when given, Customer ID."""
+    if customer_ref is not None and squash(row.customer_ref) != squash(customer_ref):
+        return False
     return squash(row.name) == squash(name) and squash(row.company) == squash(company)
 
 

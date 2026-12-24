@@ -367,3 +367,15 @@ async def test_record_returns_valid_sheet_coordinates_only(crm_client, admin_use
     assert (await record("Blank Coords", 3, None))["coordinates"] is None
     assert (await record("Out Of Range", 4, None))["coordinates"] is None
     assert (await record("Placeholder", 5, None))["coordinates"] is None
+
+
+@pytest.mark.asyncio
+async def test_record_refuses_a_different_customer_id_for_the_same_name(crm_client, admin_user, viewer_user, monkeypatch):
+    assert (await _connect(crm_client, admin_user, monkeypatch, COORD_CSV)).status_code == 201
+    response = await crm_client.get(
+        "/api/v1/contacts/record",
+        headers=auth_headers(viewer_user),
+        params={"line": 2, "name": "Apollo Tyres 2", "company": "Apollo", "customer_ref": "C-999"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CUSTOMER_CHANGED"

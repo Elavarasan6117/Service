@@ -115,6 +115,8 @@ export function ContactsPage({ canManage }: Props) {
       setResult(data)
       // A single match is the customer. Several matches wait for the user to choose.
       if (data.items.length === 1) {
+        // The profile replaces the result list, so the search can be used again at once.
+        setResult(null)
         void loadRecord(data.items[0])
       }
     } catch (err) {
