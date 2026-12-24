@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 
-from fastapi import status
-from sqlalchemy.exc import OperationalError
+from fastapi import Request, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -83,24 +84,57 @@ def get_contacts_sessionmaker() -> async_sessionmaker[AsyncSession]:
 
 
 async def get_contacts_db() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency for the contacts database."""
+    """FastAPI dependency for the contacts database.
+
+    Database errors are not caught here. FastAPI does not pass an endpoint's
+    exception into a dependency with yield, so database_error_handler answers them.
+    """
     if not contacts_enabled():
         raise ContactsUnavailableError(
             "The customer contacts database is not configured. "
             "Set CRM_DATABASE_URL to enable this feature."
         )
     async with get_contacts_sessionmaker()() as session:
-        try:
-            yield session
-        except OperationalError as exc:
-            # Connection refused, bad credentials or host not allowed. Report it as a
-            # proper 503 so the browser still gets CORS headers and the admin sees why.
-            await session.rollback()
-            logger.error("contacts_database_unavailable", error=str(exc.orig))
-            raise ContactsDatabaseError() from exc
-        except Exception:
-            await session.rollback()
-            raise
+        yield session
+
+
+_CONTACTS_PATH_PREFIX = f"{settings.API_V1_PREFIX}/contacts"
+_QUERY_ERROR_MESSAGE = (
+    "The customer directory database returned an error. "
+    "Check the backend log for this request ID."
+)
+
+
+async def database_error_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+    """Answer any database failure with the standard error envelope.
+
+    Registered on the app, so the response passes through the CORS middleware.
+    Before this, a failed query returned a bare 500 with no CORS headers, and the
+    browser showed a misleading CORS error instead of the real failure.
+    Directory requests get a 503 that says what to check. Other requests get a 500.
+    """
+    request_id = getattr(request.state, "request_id", None)
+    logger.error(
+        "database_error",
+        path=request.url.path,
+        error_type=type(exc).__name__,
+        error=str(getattr(exc, "orig", None) or exc),
+        request_id=request_id,
+    )
+    if request.url.path.startswith(_CONTACTS_PATH_PREFIX):
+        if isinstance(exc, OperationalError):
+            # Connection refused, bad credentials or host not allowed.
+            code, status_code = ContactsDatabaseError.code, ContactsDatabaseError.status_code
+            message = ContactsDatabaseError.message
+        else:
+            code, status_code, message = "CONTACTS_DATABASE_ERROR", 503, _QUERY_ERROR_MESSAGE
+    else:
+        code, status_code = "INTERNAL_ERROR", 500
+        message = "An unexpected error occurred. Give this request ID to support."
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": {"code": code, "message": message, "details": [], "requestId": request_id}},
+    )
 
 
 async def create_contacts_schema() -> None:

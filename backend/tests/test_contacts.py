@@ -379,3 +379,57 @@ async def test_record_refuses_a_different_customer_id_for_the_same_name(crm_clie
     )
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "CUSTOMER_CHANGED"
+
+
+@pytest.mark.asyncio
+async def test_database_query_error_returns_503_with_cors_header(crm_client, crm_session, admin_user, monkeypatch):
+    # Example: the contacts table is missing. Before this fix the error escaped as
+    # a bare 500 with no CORS header, and the browser showed a CORS error instead.
+    from sqlalchemy.exc import ProgrammingError
+
+    async def _missing_table(*args, **kwargs):
+        raise ProgrammingError("SELECT 1", {}, Exception("Table 'crm_connection' doesn't exist"))
+
+    monkeypatch.setattr(crm_session, "get", _missing_table)
+    response = await crm_client.get(
+        "/api/v1/contacts/source",
+        headers={**auth_headers(admin_user), "Origin": "http://localhost:5173"},
+    )
+    assert response.status_code == 503, response.text
+    body = response.json()["error"]
+    assert body["code"] == "CONTACTS_DATABASE_ERROR"
+    assert body["requestId"]
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+@pytest.mark.asyncio
+async def test_connection_failure_returns_503_unavailable(crm_client, crm_session, admin_user, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    async def _refused(*args, **kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("Connection refused"))
+
+    monkeypatch.setattr(crm_session, "get", _refused)
+    response = await crm_client.get("/api/v1/contacts/source", headers=auth_headers(admin_user))
+    assert response.status_code == 503, response.text
+    assert response.json()["error"]["code"] == "CONTACTS_DATABASE_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_unexpected_error_returns_json_500_with_request_id(crm_client, admin_user, monkeypatch):
+    # An unexpected exception must still leave as the standard JSON envelope
+    # (the CORS layer adds its headers to it), with a request id for the logs.
+    from app.crm import source
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(source, "read_connected", _boom)
+    response = await crm_client.get(
+        "/api/v1/contacts/search?q=ravi", headers=auth_headers(admin_user)
+    )
+    assert response.status_code == 500
+    body = response.json()["error"]
+    assert body["code"] == "INTERNAL_ERROR"
+    assert body["requestId"]
+    assert response.headers["X-Request-ID"] == body["requestId"]

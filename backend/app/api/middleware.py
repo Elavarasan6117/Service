@@ -8,7 +8,7 @@ import uuid
 import structlog
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
 
 from app.core.config import settings
@@ -43,7 +43,21 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         except Exception:
             elapsed = time.perf_counter() - start
             logger.exception("request_failed", duration_ms=round(elapsed * 1000, 2))
-            raise
+            # Answer here, inside the CORS middleware. Starlette's outer handler
+            # would return a bare 500 without CORS headers, and the browser then
+            # reports a misleading CORS error instead of the real failure.
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "error": {
+                        "code": "INTERNAL_ERROR",
+                        "message": "An unexpected error occurred. Give this request ID to support.",
+                        "details": [],
+                        "requestId": request_id,
+                    }
+                },
+                headers={"X-Request-ID": request_id},
+            )
 
         elapsed = time.perf_counter() - start
         response.headers["X-Request-ID"] = request_id
