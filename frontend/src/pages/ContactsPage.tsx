@@ -115,6 +115,9 @@ export function ContactsPage({ canManage }: Props) {
       setResult(data)
       // A single match is the customer. Several matches wait for the user to choose.
       if (data.items.length === 1) {
+        // loadRecord starts a newer request sequence, so clear the search spinner
+        // before it invalidates this search's finally block.
+        setSearching(false)
         void loadRecord(data.items[0])
       }
     } catch (err) {

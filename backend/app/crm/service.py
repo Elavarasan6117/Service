@@ -159,8 +159,15 @@ def find_row(rows: list[Row], line: int) -> Row | None:
     return next((r for r in rows if r.line == line), None)
 
 
-def same_customer(row: Row, name: str, company: str | None) -> bool:
-    return squash(row.name) == squash(name) and squash(row.company) == squash(company)
+def same_customer(
+    row: Row,
+    name: str,
+    company: str | None,
+    customer_ref: str | None = None,
+) -> bool:
+    if squash(row.name) != squash(name) or squash(row.company) != squash(company):
+        return False
+    return customer_ref is None or squash(row.customer_ref) == squash(customer_ref)
 
 
 def public_row(row: Row) -> dict[str, Any]:

@@ -400,12 +400,13 @@ export const api = {
   directorySearch: (q: string) => request<SearchResult>(`/contacts/search${qs({ q })}`),
 
   // The complete row for one selected customer, re-read from the sheet.
-  directoryRecord: (customer: { line: number; name: string; company: string | null }) =>
+  directoryRecord: (customer: { line: number; name: string; company: string | null; customerRef: string | null }) =>
     request<CustomerProfile>(
       `/contacts/record${qs({
         line: customer.line,
         name: customer.name,
         company: customer.company ?? undefined,
+        customer_ref: customer.customerRef ?? undefined,
       })}`,
     ),
 
