@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { api, ApiError } from '../api/client'
 import { CustomerForm } from '../components/CustomerForm'
@@ -103,69 +103,15 @@ export function DashboardPage({
   const [routeRefreshRevision, setRouteRefreshRevision] = useState(0)
   const routeRequestId = useRef(0)
 
-  // ?customer=<id> comes from the Customer Directory's "View on Map". Only the
-  // ID travels in the URL; the coordinates are read from the saved customer.
-  const [searchParams, setSearchParams] = useSearchParams()
-  const focusParam = searchParams.get('customer')
-  const [focusCustomer, setFocusCustomer] = useState<FocusedCustomer | null>(null)
-  const [focusError, setFocusError] = useState<string | null>(null)
+  // The customer chosen in the Customer Directory. Its latitude and longitude come
+  // from the linked sheet and arrive in router state; the app database is not used.
   const location = useLocation()
-  const routeFocus = useMemo(() => focusFromRouteState(location.state), [location.state])
-
-  useEffect(() => {
-    if (!focusParam) {
-      // Sheet customers arrive in router state. Anything else means no focus.
-      setFocusCustomer(routeFocus)
-      setFocusError(null)
-      return
-    }
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(focusParam)) {
-      setFocusCustomer(null)
-      setFocusError('This customer link is not valid. Search for the customer again in the Customer Directory.')
-      return
-    }
-    let cancelled = false
-    setFocusError(null)
-    api
-      .getCustomer(focusParam)
-      .then((customer) => {
-        if (cancelled) return
-        const point = validCoordinates(customer.latitude, customer.longitude)
-        if (!point) {
-          setFocusCustomer(null)
-          setFocusError(`${customer.customerName} does not have a valid map location saved.`)
-          return
-        }
-        setFocusCustomer({
-          id: customer.id,
-          name: customer.customerName,
-          address: customer.formattedAddress ?? customer.address,
-          latitude: point.latitude,
-          longitude: point.longitude,
-        })
-      })
-      .catch((exception: unknown) => {
-        if (cancelled) return
-        setFocusCustomer(null)
-        setFocusError(
-          exception instanceof ApiError ? exception.message : 'The customer location could not be loaded. Please try again.',
-        )
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [focusParam, routeFocus])
+  const navigate = useNavigate()
+  const focusCustomer = useMemo(() => focusFromRouteState(location.state), [location.state])
 
   const clearFocus = useCallback(() => {
-    setSearchParams(
-      (previous) => {
-        const next = new URLSearchParams(previous)
-        next.delete('customer')
-        return next
-      },
-      { replace: true },
-    )
-  }, [setSearchParams])
+    navigate('/dashboard', { replace: true })
+  }, [navigate])
   const destinationLatitude = draftPoint?.latitude ?? null
   const destinationLongitude = draftPoint?.longitude ?? null
   const destinationAddress = activeCustomer?.formattedAddress ?? activeCustomer?.address ?? selectedLocation?.address ?? null
@@ -536,14 +482,6 @@ export function DashboardPage({
             </span>
           </div>
           <div className="card__body card__body--flush">
-            {focusError && (
-              <div className="alert alert--error" role="alert" style={{ margin: 12 }}>
-                {focusError}{' '}
-                <button type="button" className="btn btn--secondary btn--sm" onClick={clearFocus}>
-                  Back to full map
-                </button>
-              </div>
-            )}
             <OperationsMap
               focusCustomer={focusCustomer}
               onClearFocus={clearFocus}

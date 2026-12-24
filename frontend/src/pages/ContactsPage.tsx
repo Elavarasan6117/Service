@@ -40,37 +40,7 @@ export function ContactsPage({ canManage }: Props) {
   const requestSeq = useRef(0)
   const navigate = useNavigate()
 
-  // The app's customer record (by Customer ID) that holds the saved map location.
-  // Set only when that record exists and has valid coordinates; otherwise the
-  // "View on Map" button is not shown.
-  const [mapCustomerId, setMapCustomerId] = useState<string | null>(null)
-
-  useEffect(() => {
-    setMapCustomerId(null)
-    const ref = profile?.customerRef?.trim()
-    if (!ref) return
-    let cancelled = false
-    api
-      .listCustomers({ q: ref, page_size: 50 })
-      .then((page) => {
-        if (cancelled) return
-        const match = page.items.find(
-          (customer) => customer.customerCode.trim().toLowerCase() === ref.toLowerCase(),
-        )
-        if (match && validCoordinates(match.latitude, match.longitude)) {
-          setMapCustomerId(match.id)
-        }
-      })
-      .catch(() => {
-        // Lookup failure only hides the button. The customer details still show.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [profile])
-
-  // "View on Map": the sheet's own latitude/longitude wins. Otherwise the app's
-  // customer record, matched by Customer ID, is used when it has a saved location.
+  // "View on Map" uses only the latitude and longitude read from the linked sheet.
   const sheetPoint = profile ? validCoordinates(profile.coordinates?.latitude, profile.coordinates?.longitude) : null
   const viewOnMap =
     sheetPoint && profile
@@ -85,9 +55,7 @@ export function ContactsPage({ canManage }: Props) {
               },
             },
           })
-      : mapCustomerId
-        ? () => navigate(`/dashboard?customer=${encodeURIComponent(mapCustomerId)}`)
-        : undefined
+      : undefined
 
   // Admins can connect or change the sheet link from here, without leaving the page.
   const [connection, setConnection] = useState<ConnectionStatus | null>(null)

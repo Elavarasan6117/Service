@@ -365,7 +365,7 @@ export function OperationsMap({
       icon: markerIcon('#F59E0B', 14),
     })
     const info = new window.google!.maps.InfoWindow({
-      content: `<strong>${escapeHtml(focusCustomer.name)}</strong>${focusCustomer.address ? `<br/>${escapeHtml(focusCustomer.address)}` : ''}<br/>Latitude ${focusCustomer.latitude.toFixed(6)}, Longitude ${focusCustomer.longitude.toFixed(6)}`,
+      content: `<strong>${escapeHtml(focusCustomer.name)}</strong>${focusCustomer.address ? `<br/>${escapeHtml(focusCustomer.address)}` : ''}<br/>Latitude ${focusCustomer.latitude}, Longitude ${focusCustomer.longitude}`,
     })
     marker.addListener('click', () => info.open({ map, anchor: marker }))
     focusHighlightRef.current = { marker, halo, info }
