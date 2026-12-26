@@ -433,3 +433,26 @@ async def test_unexpected_error_returns_json_500_with_request_id(crm_client, adm
     assert body["code"] == "INTERNAL_ERROR"
     assert body["requestId"]
     assert response.headers["X-Request-ID"] == body["requestId"]
+
+
+@pytest.mark.asyncio
+async def test_liveness_check_keeps_queries_working_after_a_pooled_connection_dies(tmp_path):
+    # Smoke test only: SQLite does not reproduce the MySQL "TCPTransport closed"
+    # failure, so this checks that the checkout check works with a real pool.
+    from sqlalchemy import text as sql_text
+
+    from app.crm.db import _attach_liveness_check
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'pool.db'}")
+    _attach_liveness_check(engine)
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(sql_text("SELECT 1"))
+            raw = (await conn.get_raw_connection()).driver_connection
+        await raw.close()  # the connection is now dead but still in the pool
+
+        async with engine.connect() as conn:
+            result = await conn.execute(sql_text("SELECT 2"))
+            assert result.scalar_one() == 2
+    finally:
+        await engine.dispose()

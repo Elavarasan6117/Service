@@ -14,7 +14,8 @@ from collections.abc import AsyncGenerator
 
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy import event
+from sqlalchemy.exc import DisconnectionError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -45,6 +46,9 @@ class ContactsDatabaseError(AppError):
     )
 
 
+# Below the usual MySQL idle timeout (often 5 minutes on hosted servers).
+MYSQL_POOL_RECYCLE_SECONDS = 240
+
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
@@ -58,17 +62,46 @@ def _get_engine() -> AsyncEngine:
     if _engine is None:
         url = settings.CRM_DATABASE_URL.strip()
         kwargs: dict = {}
-        if not url.startswith("sqlite"):
-            kwargs.update(pool_size=5, max_overflow=5, pool_recycle=1800)
-            # SQLAlchemy's pre-ping calls ping() in a form aiomysql 0.2.0 rejects
-            # ("missing 'reconnect'"), which fails every search. MySQL connections are
-            # recycled instead; other databases keep the pre-ping check.
-            if not url.startswith("mysql"):
-                kwargs["pool_pre_ping"] = True
-        else:
+        is_mysql = url.startswith("mysql")
+        if is_mysql:
+            # Recycle before the server's idle timeout closes the connection. A pooled
+            # connection that the server already closed fails with
+            # "TCPTransport closed" on first use.
+            kwargs.update(
+                pool_size=5,
+                max_overflow=5,
+                pool_timeout=30,
+                pool_recycle=MYSQL_POOL_RECYCLE_SECONDS,
+            )
+        elif url.startswith("sqlite"):
             kwargs["pool_pre_ping"] = True
+        else:
+            kwargs.update(pool_size=5, max_overflow=5, pool_recycle=1800, pool_pre_ping=True)
         _engine = create_async_engine(url, **kwargs)
+        if is_mysql:
+            # SQLAlchemy's built-in pre-ping calls ping() in a form aiomysql 0.2.0 rejects
+            # ("missing 'reconnect'"), so MySQL uses this checkout check instead.
+            _attach_liveness_check(_engine)
     return _engine
+
+
+def _attach_liveness_check(engine: AsyncEngine) -> None:
+    """Test each pooled connection with SELECT 1 when it is checked out.
+
+    A dead connection raises DisconnectionError. SQLAlchemy then discards it and
+    retries with a new connection, so the request does not fail.
+    """
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def _check_alive(dbapi_connection, connection_record, connection_proxy):  # noqa: ARG001
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        except Exception as exc:
+            raise DisconnectionError("contacts database connection is no longer usable") from exc
+        finally:
+            cursor.close()
 
 
 def get_contacts_sessionmaker() -> async_sessionmaker[AsyncSession]:
