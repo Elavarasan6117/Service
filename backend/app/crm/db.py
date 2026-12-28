@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 
 from fastapi import status
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -56,18 +56,39 @@ def _get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         url = settings.CRM_DATABASE_URL.strip()
-        kwargs: dict = {}
+        kwargs: dict = {"pool_pre_ping": True}
         if not url.startswith("sqlite"):
-            kwargs.update(pool_size=5, max_overflow=5, pool_recycle=1800)
-            # SQLAlchemy's pre-ping calls ping() in a form aiomysql 0.2.0 rejects
-            # ("missing 'reconnect'"), which fails every search. MySQL connections are
-            # recycled instead; other databases keep the pre-ping check.
-            if not url.startswith("mysql"):
-                kwargs["pool_pre_ping"] = True
-        else:
-            kwargs["pool_pre_ping"] = True
+            kwargs.update(
+                pool_size=5,
+                max_overflow=5,
+                pool_timeout=30,
+                # Stay below the common MySQL idle timeout; pre-ping is still
+                # needed because hosted database timeouts can be lower.
+                pool_recycle=1800,
+            )
         _engine = create_async_engine(url, **kwargs)
     return _engine
+
+
+async def _rollback_safely(session: AsyncSession, original_error: BaseException) -> None:
+    """Keep the request's first exception if a dead connection cannot roll back."""
+    try:
+        await session.rollback()
+    except Exception as rollback_error:  # noqa: BLE001
+        logger.error(
+            "contacts_database_rollback_failed",
+            original_error_type=type(original_error).__name__,
+            rollback_error_type=type(rollback_error).__name__,
+        )
+        try:
+            # A broken connection must not be returned to the pool. invalidate()
+            # expunges the session and discards the connection if one is present.
+            await session.invalidate()
+        except Exception as invalidate_error:  # noqa: BLE001
+            logger.error(
+                "contacts_database_connection_invalidation_failed",
+                error_type=type(invalidate_error).__name__,
+            )
 
 
 def get_contacts_sessionmaker() -> async_sessionmaker[AsyncSession]:
@@ -92,14 +113,27 @@ async def get_contacts_db() -> AsyncGenerator[AsyncSession, None]:
     async with get_contacts_sessionmaker()() as session:
         try:
             yield session
-        except OperationalError as exc:
-            # Connection refused, bad credentials or host not allowed. Report it as a
-            # proper 503 so the browser still gets CORS headers and the admin sees why.
-            await session.rollback()
-            logger.error("contacts_database_unavailable", error=str(exc.orig))
-            raise ContactsDatabaseError() from exc
-        except Exception:
-            await session.rollback()
+        except DBAPIError as exc:
+            # Log safe driver metadata before cleanup so a rollback failure cannot
+            # hide the original DB error. Never log a URL or bound query values.
+            driver_args = getattr(exc.orig, "args", ())
+            driver_code = driver_args[0] if driver_args and isinstance(driver_args[0], int) else None
+            logger.error(
+                "contacts_database_operation_failed",
+                error_type=type(exc).__name__,
+                driver_error_type=type(exc.orig).__name__,
+                driver_error_code=driver_code,
+                connection_invalidated=exc.connection_invalidated,
+            )
+            await _rollback_safely(session, exc)
+            if isinstance(exc, OperationalError) or exc.connection_invalidated:
+                # Connection refused, credentials rejected, or a dropped connection.
+                raise ContactsDatabaseError() from exc
+            raise
+        except BaseException as exc:
+            # This includes request cancellation. Cleanup is attempted, but any
+            # cleanup failure is secondary and the original exception is re-raised.
+            await _rollback_safely(session, exc)
             raise
 
 

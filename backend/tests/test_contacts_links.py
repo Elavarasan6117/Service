@@ -223,6 +223,7 @@ async def test_oversize_download_is_refused(monkeypatch):
 
 def _xlsx(csv_bytes: bytes) -> bytes:
     """Build a real .xlsx from CSV rows, since Google exports .xlsx."""
+    import csv
     import io
 
     from openpyxl import Workbook
@@ -230,8 +231,8 @@ def _xlsx(csv_bytes: bytes) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Customers"
-    for line in csv_bytes.decode("utf-8").splitlines():
-        sheet.append(line.split(","))
+    for row in csv.reader(io.StringIO(csv_bytes.decode("utf-8"))):
+        sheet.append(row)
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()

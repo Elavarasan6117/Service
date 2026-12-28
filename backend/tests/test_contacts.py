@@ -244,6 +244,25 @@ async def test_search_reads_the_latest_sheet_every_time(crm_client, admin_user, 
 
 
 @pytest.mark.asyncio
+async def test_search_releases_database_transaction_before_reading_sheet(
+    crm_client, crm_session, admin_user, monkeypatch
+):
+    await _connect(crm_client, admin_user, monkeypatch)
+    from app.crm import source
+
+    original_read_sheet = source.read_sheet
+    transaction_was_open = []
+
+    async def _check_transaction_is_closed(url, sheet_name, overrides):
+        transaction_was_open.append(crm_session.in_transaction())
+        return await original_read_sheet(url, sheet_name, overrides)
+
+    monkeypatch.setattr(source, "read_sheet", _check_transaction_is_closed)
+    assert await _names(crm_client, admin_user, "ravi") == ["Ravi Kumar", "Ravi Kumar"]
+    assert transaction_was_open == [False]
+
+
+@pytest.mark.asyncio
 async def test_search_fails_clearly_when_the_sheet_cannot_be_read(crm_client, admin_user, monkeypatch):
     await _connect(crm_client, admin_user, monkeypatch)
     _serve(monkeypatch, {EXPORT_PREFIX: httpx.Response(403)})

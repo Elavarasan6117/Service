@@ -88,6 +88,10 @@ async def read_connected(session: AsyncSession) -> tuple[SheetData, dict[str, st
     url = conn.source_url
     sheet_name = conn.sheet_name
     overrides = dict(conn.mapping_override or {})
+    # The sheet download can take much longer than the database read. End the
+    # read-only transaction first so a pooled MySQL connection is not held open
+    # while the external Excel/Google request is in flight.
+    await session.rollback()
     _, sheet, mapping, rows = await read_sheet(url, sheet_name, overrides)
     return sheet, mapping, rows
 
