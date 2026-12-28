@@ -22,6 +22,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["development", "qa", "uat", "production"]
 
+# These are the two browser frontends served by this deployment. Keep them
+# allowed even when Render's CORS_ORIGINS environment variable names only one.
+DEPLOYED_FRONTEND_ORIGINS = (
+    "https://service.vendolite.net",
+    "https://chennai-svc-frontend.onrender.com",
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -188,7 +195,8 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        configured = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        return list(dict.fromkeys([*configured, *DEPLOYED_FRONTEND_ORIGINS]))
 
     @property
     def trusted_host_list(self) -> list[str]:
