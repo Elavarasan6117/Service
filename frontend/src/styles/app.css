@@ -958,3 +958,14 @@ table.data tbody tr:last-child td { border-bottom: none; }
 .directory__input-row .btn { white-space: nowrap; }
 @media (max-width: 600px) { .directory__input-row .btn { width: auto; } }
 .directory__connect { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px; background: var(--surface-2); }
+.directory-location-add {
+  display: flex; align-items: end; flex-wrap: wrap; gap: 10px 14px;
+  padding: 14px; margin: 12px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface-2);
+}
+.directory-location-add__type { min-width: 180px; margin: 0; }
+.directory-location-add__message { flex-basis: 100%; margin: 0; }
+@media (max-width: 600px) {
+  .directory-location-add { align-items: stretch; flex-direction: column; }
+  .directory-location-add__type { min-width: 0; }
+}

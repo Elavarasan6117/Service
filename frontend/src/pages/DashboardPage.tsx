@@ -39,6 +39,8 @@ function focusFromRouteState(state: unknown): FocusedCustomer | null {
   return {
     id: null,
     name: focus.name,
+    company: typeof focus.company === 'string' ? focus.company : null,
+    customerRef: typeof focus.customerRef === 'string' ? focus.customerRef : null,
     address: typeof focus.address === 'string' && focus.address.trim() ? focus.address : null,
     latitude: point.latitude,
     longitude: point.longitude,
@@ -108,10 +110,61 @@ export function DashboardPage({
   const location = useLocation()
   const navigate = useNavigate()
   const focusCustomer = useMemo(() => focusFromRouteState(location.state), [location.state])
+  const addDirectoryCustomer = Boolean(
+    (location.state as { addLocation?: boolean } | null)?.addLocation && focusCustomer,
+  )
+  const [directoryLocationType, setDirectoryLocationType] = useState<'warehouse' | 'service'>('service')
+  const [directoryLocationSaving, setDirectoryLocationSaving] = useState(false)
+  const [directoryLocationError, setDirectoryLocationError] = useState<string | null>(null)
+  const [directoryLocationNotice, setDirectoryLocationNotice] = useState<string | null>(null)
 
   const clearFocus = useCallback(() => {
     navigate('/dashboard', { replace: true })
   }, [navigate])
+
+  const saveDirectoryCustomerAsLocation = async () => {
+    if (!focusCustomer) return
+    const point = validCoordinates(focusCustomer.latitude, focusCustomer.longitude)
+    if (!point) {
+      setDirectoryLocationError('The sheet coordinates are invalid. Search the customer again or correct the sheet row.')
+      return
+    }
+    const canWrite = directoryLocationType === 'warehouse' ? canManageWarehouses : canManageServiceLocations
+    if (!canWrite) {
+      setDirectoryLocationError(`Your role cannot add ${directoryLocationType === 'warehouse' ? 'warehouses' : 'service locations'}.`)
+      return
+    }
+    setDirectoryLocationSaving(true)
+    setDirectoryLocationError(null)
+    try {
+      const code = `${directoryLocationType === 'warehouse' ? 'WH' : 'SRV'}-DIR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+      if (directoryLocationType === 'warehouse') {
+        await api.createWarehouse({
+          warehouseCode: code,
+          warehouseName: focusCustomer.name,
+          address: focusCustomer.address ?? undefined,
+          latitude: point.latitude,
+          longitude: point.longitude,
+        })
+      } else {
+        await api.createServiceLocation({
+          serviceCode: code,
+          locationName: focusCustomer.name,
+          address: focusCustomer.address ?? undefined,
+          latitude: point.latitude,
+          longitude: point.longitude,
+        })
+      }
+      setDirectoryLocationNotice(`${focusCustomer.name} was added as a ${directoryLocationType === 'warehouse' ? 'Warehouse' : 'Service Location'}.`)
+      navigate('/dashboard', { replace: true, state: { focus: focusCustomer } })
+      await refresh()
+    } catch (exception) {
+      setDirectoryLocationError(exception instanceof ApiError ? exception.message : 'Could not add this location. Please retry.')
+    } finally {
+      setDirectoryLocationSaving(false)
+    }
+  }
+
   const destinationLatitude = draftPoint?.latitude ?? null
   const destinationLongitude = draftPoint?.longitude ?? null
   const destinationAddress = activeCustomer?.formattedAddress ?? activeCustomer?.address ?? selectedLocation?.address ?? null
@@ -482,6 +535,32 @@ export function DashboardPage({
             </span>
           </div>
           <div className="card__body card__body--flush">
+            {directoryLocationNotice && !addDirectoryCustomer && (
+              <div className="alert alert--ok" role="status" style={{ margin: 12 }}>
+                {directoryLocationNotice}
+                <button type="button" className="btn btn--secondary btn--sm" style={{ marginLeft: 12 }} onClick={() => setDirectoryLocationNotice(null)}>Dismiss</button>
+              </div>
+            )}
+            {addDirectoryCustomer && focusCustomer && (
+              <section className="directory-location-add" aria-labelledby="directory-location-title">
+                <div>
+                  <strong id="directory-location-title">Add {focusCustomer.name} as a location</strong>
+                  <div className="subtle">Using the coordinates from the connected sheet: {focusCustomer.latitude.toFixed(6)}, {focusCustomer.longitude.toFixed(6)}</div>
+                </div>
+                <label className="field directory-location-add__type">
+                  <span>Location type</span>
+                  <select value={directoryLocationType} disabled={directoryLocationSaving} onChange={(event) => { setDirectoryLocationType(event.target.value as 'warehouse' | 'service'); setDirectoryLocationError(null) }}>
+                    <option value="warehouse">Warehouse</option>
+                    <option value="service">Service Location</option>
+                  </select>
+                </label>
+                <button type="button" className="btn" disabled={directoryLocationSaving} onClick={() => void saveDirectoryCustomerAsLocation()}>
+                  {directoryLocationSaving ? <><span className="spinner" aria-hidden="true" /> Saving</> : `Save ${directoryLocationType === 'warehouse' ? 'Warehouse' : 'Service Location'}`}
+                </button>
+                <button type="button" className="btn btn--secondary" disabled={directoryLocationSaving} onClick={() => navigate('/dashboard', { replace: true, state: { focus: focusCustomer } })}>Cancel</button>
+                {directoryLocationError && <div className="alert alert--error directory-location-add__message" role="alert">{directoryLocationError}</div>}
+              </section>
+            )}
             <OperationsMap
               focusCustomer={focusCustomer}
               onClearFocus={clearFocus}

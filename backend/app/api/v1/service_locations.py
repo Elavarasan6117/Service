@@ -12,6 +12,7 @@ from app.core.enums import CoordinateSource, LocationStatus, Permission
 from app.core.errors import DuplicateResourceError, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.models.service_location import ServiceLocation
+from app.models.warehouse import Warehouse
 from app.providers.base import Coordinate
 from app.providers.registry import get_routing_provider
 from app.schemas.common import Page, PageMeta
@@ -138,6 +139,36 @@ async def create_service_location(
             "A service location cannot be ACTIVE without coordinates. "
             "Provide latitude and longitude, or create it as PENDING_VERIFICATION."
         )
+    if (payload.latitude is None) != (payload.longitude is None):
+        raise ValidationError("Latitude and longitude must be provided together.")
+
+    if payload.latitude is not None and payload.longitude is not None:
+        latitude = Decimal(str(payload.latitude)).quantize(Decimal("0.0000001"))
+        longitude = Decimal(str(payload.longitude)).quantize(Decimal("0.0000001"))
+        existing_service = await session.scalar(
+            select(ServiceLocation).where(
+                ServiceLocation.latitude == latitude,
+                ServiceLocation.longitude == longitude,
+            )
+        )
+        if existing_service is not None:
+            raise DuplicateResourceError(
+                f"These coordinates already belong to service location "
+                f"'{existing_service.location_name}' ({existing_service.service_code}). "
+                "No location or type was changed."
+            )
+        existing_warehouse = await session.scalar(
+            select(Warehouse).where(
+                Warehouse.latitude == latitude,
+                Warehouse.longitude == longitude,
+            )
+        )
+        if existing_warehouse is not None:
+            raise DuplicateResourceError(
+                f"These coordinates already belong to warehouse "
+                f"'{existing_warehouse.warehouse_name}' ({existing_warehouse.warehouse_code}). "
+                "No location or type was changed."
+            )
 
     location = ServiceLocation(
         **payload.model_dump(exclude={"latitude", "longitude"}),

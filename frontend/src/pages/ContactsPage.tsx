@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import { api, ApiError } from '../api/client'
 import { SheetConnection } from '../components/SheetConnection'
-import { validCoordinates } from '../lib/coordinates'
+import { coordinatesFromFields, validCoordinates } from '../lib/coordinates'
 import { messageOf } from '../lib/format'
 import type { ConnectionStatus, CustomerProfile, SearchItem, SearchResult } from '../types/contacts'
 
@@ -41,7 +41,10 @@ export function ContactsPage({ canManage }: Props) {
   const navigate = useNavigate()
 
   // "View on Map" uses only the latitude and longitude read from the linked sheet.
-  const sheetPoint = profile ? validCoordinates(profile.coordinates?.latitude, profile.coordinates?.longitude) : null
+  const sheetPoint = profile
+    ? validCoordinates(profile.coordinates?.latitude, profile.coordinates?.longitude) ??
+      coordinatesFromFields(profile.fields)
+    : null
   const viewOnMap =
     sheetPoint && profile
       ? () =>
@@ -49,10 +52,29 @@ export function ContactsPage({ canManage }: Props) {
             state: {
               focus: {
                 name: profile.name,
+                company: profile.company,
+                customerRef: profile.customerRef,
                 address: profile.fields.find((field) => /address/i.test(field.label))?.value || null,
                 latitude: sheetPoint.latitude,
                 longitude: sheetPoint.longitude,
               },
+            },
+          })
+      : undefined
+  const addOnMap =
+    sheetPoint && profile && canManage
+      ? () =>
+          navigate('/dashboard', {
+            state: {
+              focus: {
+                name: profile.name,
+                company: profile.company,
+                customerRef: profile.customerRef,
+                address: profile.fields.find((field) => /address/i.test(field.label))?.value || null,
+                latitude: sheetPoint.latitude,
+                longitude: sheetPoint.longitude,
+              },
+              addLocation: true,
             },
           })
       : undefined
@@ -274,7 +296,7 @@ export function ContactsPage({ canManage }: Props) {
           )}
           {recordError && <div className="alert alert--error">{recordError}</div>}
           {profile && !loadingRecord && (
-            <CustomerDetails profile={profile} onViewOnMap={viewOnMap} />
+            <CustomerDetails profile={profile} onViewOnMap={viewOnMap} onAddOnMap={addOnMap} />
           )}
         </div>
       </div>
@@ -285,9 +307,11 @@ export function ContactsPage({ canManage }: Props) {
 function CustomerDetails({
   profile,
   onViewOnMap,
+  onAddOnMap,
 }: {
   profile: CustomerProfile
   onViewOnMap?: () => void
+  onAddOnMap?: () => void
 }) {
   return (
     <section className="profile" aria-labelledby="profile-title">
@@ -303,6 +327,11 @@ function CustomerDetails({
         {onViewOnMap && (
           <button type="button" className="btn btn--sm" onClick={onViewOnMap}>
             View on Map
+          </button>
+        )}
+        {onAddOnMap && (
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onAddOnMap}>
+            Add as location
           </button>
         )}
       </header>

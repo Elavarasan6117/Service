@@ -341,11 +341,17 @@ async def test_admin_status_lists_sheet_and_detected_columns(crm_client, admin_u
 
 COORD_CSV = "\n".join(
     [
-        "Customer Name,Company Name,Customer Code,Latitude,Longitude",
+        "Customer Name,Company Name,Customer Code,LATITUDE,LONGITUDE",
         "Apollo Tyres 2,Apollo,C-900,13.0214375,80.1756875",
         "Blank Coords,,C-901,,",
         "Out Of Range,,C-902,95.0,80.0",
         "Placeholder,,C-903,0,0",
+        "Precise Decimals,,C-904,12.9673875,80.72404688",
+        'Text Decimals,,C-905," 12.9225625 "," 80.6818125 "',
+        "Second Precise Decimals,,C-906,13.4267375,80.34185938",
+        "Hyphen Coords,,C-907,-,-",
+        "Partial Coords,,C-908,12.9673875,",
+        "Invalid Text,,C-909,latitude,longitude",
     ]
 )
 
@@ -367,3 +373,18 @@ async def test_record_returns_valid_sheet_coordinates_only(crm_client, admin_use
     assert (await record("Blank Coords", 3, None))["coordinates"] is None
     assert (await record("Out Of Range", 4, None))["coordinates"] is None
     assert (await record("Placeholder", 5, None))["coordinates"] is None
+    assert (await record("Precise Decimals", 6, None))["coordinates"] == {
+        "latitude": 12.9673875,
+        "longitude": 80.72404688,
+    }
+    assert (await record("Text Decimals", 7, None))["coordinates"] == {
+        "latitude": 12.9225625,
+        "longitude": 80.6818125,
+    }
+    assert (await record("Second Precise Decimals", 8, None))["coordinates"] == {
+        "latitude": 13.4267375,
+        "longitude": 80.34185938,
+    }
+    assert (await record("Hyphen Coords", 9, None))["coordinates"] is None
+    assert (await record("Partial Coords", 10, None))["coordinates"] is None
+    assert (await record("Invalid Text", 11, None))["coordinates"] is None

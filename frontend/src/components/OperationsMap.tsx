@@ -29,6 +29,8 @@ export interface FocusedCustomer {
   /** Null for a customer that exists only in the Excel sheet. */
   id: string | null
   name: string
+  company?: string | null
+  customerRef?: string | null
   address: string | null
   latitude: number
   longitude: number
@@ -365,7 +367,7 @@ export function OperationsMap({
       icon: markerIcon('#F59E0B', 14),
     })
     const info = new window.google!.maps.InfoWindow({
-      content: `<strong>${escapeHtml(focusCustomer.name)}</strong><br/>Address: ${focusCustomer.address ? escapeHtml(focusCustomer.address) : 'Address unavailable'}<br/>Latitude ${focusCustomer.latitude}, Longitude ${focusCustomer.longitude}`,
+      content: `<strong>${escapeHtml(focusCustomer.name)}</strong>${focusCustomer.company ? `<br/>${escapeHtml(focusCustomer.company)}` : ''}${focusCustomer.customerRef ? `<br/>Customer ID ${escapeHtml(focusCustomer.customerRef)}` : ''}<br/>Address: ${focusCustomer.address ? escapeHtml(focusCustomer.address) : 'Address unavailable'}<br/>Latitude ${focusCustomer.latitude.toFixed(6)}<br/>Longitude ${focusCustomer.longitude.toFixed(6)}`,
     })
     marker.addListener('click', () => info.open({ map, anchor: marker }))
     focusHighlightRef.current = { marker, halo, info }

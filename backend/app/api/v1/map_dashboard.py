@@ -19,7 +19,7 @@ from sqlalchemy import Numeric, cast, func, or_, select
 from app.api.deps import ConfigDep, DbSession, require
 from app.core.config import settings
 from app.core.enums import EntityStatus, LocationStatus, Permission, ServiceStatus
-from app.core.errors import NotFoundError, ProviderError, RoutingProviderError
+from app.core.errors import DuplicateResourceError, NotFoundError, ProviderError, RoutingProviderError
 from app.core.logging import get_logger
 from app.models.customer import Customer
 from app.models.route import Route
@@ -898,10 +898,36 @@ async def create_warehouse(
     session: DbSession,
     user: User = Depends(require(Permission.CONFIG_WRITE_GENERAL)),
 ) -> WarehouseOut:
+    latitude = Decimal(str(payload.latitude)).quantize(Decimal("0.0000001"))
+    longitude = Decimal(str(payload.longitude)).quantize(Decimal("0.0000001"))
+    existing_warehouse = await session.scalar(
+        select(Warehouse).where(
+            Warehouse.latitude == latitude,
+            Warehouse.longitude == longitude,
+        )
+    )
+    if existing_warehouse is not None:
+        raise DuplicateResourceError(
+            f"These coordinates already belong to warehouse "
+            f"'{existing_warehouse.warehouse_name}' ({existing_warehouse.warehouse_code}). "
+            "No location or type was changed."
+        )
+    existing_service = await session.scalar(
+        select(ServiceLocation).where(
+            ServiceLocation.latitude == latitude,
+            ServiceLocation.longitude == longitude,
+        )
+    )
+    if existing_service is not None:
+        raise DuplicateResourceError(
+            f"These coordinates already belong to service location "
+            f"'{existing_service.location_name}' ({existing_service.service_code}). "
+            "No location or type was changed."
+        )
     warehouse = Warehouse(
         **payload.model_dump(exclude={"latitude", "longitude"}),
-        latitude=Decimal(str(payload.latitude)),
-        longitude=Decimal(str(payload.longitude)),
+        latitude=latitude,
+        longitude=longitude,
     )
     session.add(warehouse)
     await session.commit()

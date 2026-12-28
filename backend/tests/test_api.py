@@ -968,6 +968,105 @@ async def test_map_operations_returns_everything_needed(
     assert body["tileUrl"].startswith("https://")
 
 
+async def test_warehouse_creation_rejects_coordinates_of_existing_service_location(
+    client, admin_user, a_location
+):
+    response = await client.post(
+        "/api/v1/warehouses",
+        headers=auth_headers(admin_user),
+        json={
+            "warehouseCode": "WH-DUP-COORD",
+            "warehouseName": "Duplicate Warehouse",
+            "latitude": float(a_location.latitude),
+            "longitude": float(a_location.longitude),
+        },
+    )
+    assert response.status_code == 409
+    assert "already belong to service location" in response.json()["error"]["message"]
+    assert "No location or type was changed" in response.json()["error"]["message"]
+
+
+async def test_service_location_creation_rejects_duplicate_service_coordinates(
+    client, ops_user, a_location
+):
+    response = await client.post(
+        "/api/v1/service-locations",
+        headers=auth_headers(ops_user),
+        json={
+            "serviceCode": "SRV-DUP-SAME-TYPE",
+            "locationName": "Duplicate Service Location",
+            "latitude": float(a_location.latitude),
+            "longitude": float(a_location.longitude),
+        },
+    )
+    assert response.status_code == 409
+    assert "already belong to service location" in response.json()["error"]["message"]
+
+
+async def test_service_location_creation_rejects_coordinates_of_existing_warehouse(
+    client, ops_user, warehouse
+):
+    response = await client.post(
+        "/api/v1/service-locations",
+        headers=auth_headers(ops_user),
+        json={
+            "serviceCode": "SRV-DUP-COORD",
+            "locationName": "Duplicate Service Location",
+            "latitude": float(warehouse.latitude),
+            "longitude": float(warehouse.longitude),
+        },
+    )
+    assert response.status_code == 409
+    assert "already belong to warehouse" in response.json()["error"]["message"]
+
+
+async def test_service_location_creation_requires_coordinate_pair(client, ops_user):
+    response = await client.post(
+        "/api/v1/service-locations",
+        headers=auth_headers(ops_user),
+        json={
+            "serviceCode": "SRV-HALF-COORD",
+            "locationName": "Half Coordinate Location",
+            "latitude": 13.1,
+        },
+    )
+    assert response.status_code == 400
+    assert "provided together" in response.json()["error"]["message"]
+
+
+async def test_created_location_types_are_returned_in_their_map_layers(client, admin_user):
+    warehouse_response = await client.post(
+        "/api/v1/warehouses",
+        headers=auth_headers(admin_user),
+        json={
+            "warehouseCode": "WH-MAP-TYPE",
+            "warehouseName": "Map Type Warehouse",
+            "latitude": 13.110001,
+            "longitude": 80.150001,
+        },
+    )
+    service_response = await client.post(
+        "/api/v1/service-locations",
+        headers=auth_headers(admin_user),
+        json={
+            "serviceCode": "SRV-MAP-TYPE",
+            "locationName": "Map Type Service",
+            "latitude": 13.120001,
+            "longitude": 80.160001,
+        },
+    )
+    assert warehouse_response.status_code == 201
+    assert service_response.status_code == 201
+
+    map_response = await client.get(
+        "/api/v1/map/operations", headers=auth_headers(admin_user)
+    )
+    assert map_response.status_code == 200
+    body = map_response.json()
+    assert any(item["warehouseCode"] == "WH-MAP-TYPE" for item in body["warehouses"])
+    assert any(item["serviceCode"] == "SRV-MAP-TYPE" for item in body["serviceLocations"])
+
+
 async def test_dashboard_metrics(client, ops_user, a_location):
     await client.post(
         "/api/v1/customers",
