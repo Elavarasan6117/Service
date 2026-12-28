@@ -265,23 +265,6 @@ export function DashboardPage({
     }
   }, [])
 
-  const deleteMapLocation = useCallback(async (
-    kind: 'warehouse' | 'service',
-    id: string,
-    name: string,
-  ) => {
-    const type = kind === 'warehouse' ? 'warehouse' : 'service location'
-    if (!window.confirm(`Remove "${name}" from active ${type}s? Historical records will be kept.`)) return
-    setError(null)
-    try {
-      if (kind === 'warehouse') await api.deleteWarehouse(id)
-      else await api.deleteServiceLocation(id)
-      await refresh()
-    } catch (exception) {
-      setError(exception instanceof ApiError ? exception.message : `Could not remove this ${type}. Please retry.`)
-    }
-  }, [refresh])
-
   useEffect(() => {
     void refresh()
   }, [refresh])
@@ -579,9 +562,6 @@ export function DashboardPage({
               </section>
             )}
             <OperationsMap
-              canManageWarehouses={canManageWarehouses}
-              canManageServiceLocations={canManageServiceLocations}
-              onDeleteLocation={(kind, id, name) => void deleteMapLocation(kind, id, name)}
               focusCustomer={focusCustomer}
               onClearFocus={clearFocus}
               data={mapData}
