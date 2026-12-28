@@ -22,6 +22,17 @@ async def test_mysql_contacts_engine_checks_connections_before_checkout(monkeypa
         assert engine.pool._pre_ping is True
         assert engine.pool._recycle == 1800
         assert engine.pool.size() == 5
+        assert engine.sync_engine.dialect._send_false_to_ping is True
+
+        class PingProbe:
+            reconnect = None
+
+            def ping(self, reconnect):
+                self.reconnect = reconnect
+
+        probe = PingProbe()
+        assert engine.sync_engine.dialect.do_ping(probe) is True
+        assert probe.reconnect is False
     finally:
         await db.dispose_contacts_engine()
 

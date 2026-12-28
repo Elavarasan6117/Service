@@ -67,6 +67,13 @@ def _get_engine() -> AsyncEngine:
                 pool_recycle=1800,
             )
         _engine = create_async_engine(url, **kwargs)
+        if url.startswith("mysql+aiomysql"):
+            # SQLAlchemy 2.0.36's PyMySQL dialect can call ping() without an
+            # argument when its wrapped aiomysql adapter requires reconnect.
+            # Force the safe False argument on this CRM-only engine so pre-ping
+            # can validate pooled MySQL connections without changing the shared
+            # SQLAlchemy package or the main application's engine.
+            _engine.sync_engine.dialect._send_false_to_ping = True
     return _engine
 
 
