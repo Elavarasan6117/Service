@@ -20,6 +20,9 @@ interface Props {
   /** Customer to centre on and highlight. Existing markers are not changed. */
   focusCustomer?: FocusedCustomer | null
   onClearFocus?: () => void
+  canManageWarehouses?: boolean
+  canManageServiceLocations?: boolean
+  onDeleteLocation?: (kind: 'warehouse' | 'service', id: string, name: string) => void
 }
 
 type MarkerEntry = { marker: google.maps.Marker; info?: google.maps.InfoWindow }
@@ -114,6 +117,9 @@ export function OperationsMap({
   onEditorDragEnd,
   focusCustomer = null,
   onClearFocus,
+  canManageWarehouses = false,
+  canManageServiceLocations = false,
+  onDeleteLocation,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const focusHighlightRef = useRef<{ marker: google.maps.Marker; halo: google.maps.Circle; info: google.maps.InfoWindow } | null>(null)
@@ -626,28 +632,72 @@ export function OperationsMap({
   const serviceLocations = data?.serviceLocations.filter(
     (location) => location.latitude != null && location.longitude != null,
   ) ?? []
+  const warehouses = data?.warehouses ?? []
 
   return (
     <div className="map-shell">
-      {serviceLocations.length > 0 && (
-        <div className="map-destinations" aria-label="Service location destinations">
-          <div className="map-destinations__heading">Service destinations</div>
+      {(serviceLocations.length > 0 || warehouses.length > 0) && (
+        <div className="map-destinations" aria-label="Service locations and warehouses">
+          <div className="map-destinations__heading">Locations · select to show on map</div>
           <div className="map-destinations__list">
             {serviceLocations.map((location) => (
-              <button
-                type="button"
+              <div
                 key={location.id}
-                className={`map-destination${focusedServiceId === location.id ? ' map-destination--active' : ''}`}
-                aria-pressed={focusedServiceId === location.id}
-                onClick={() => {
-                  setFocusedServiceId(location.id)
-                  mapRef.current?.panTo({ lat: location.latitude!, lng: location.longitude! })
-                  mapRef.current?.setZoom(15)
-                }}
+                className="map-destination-row"
               >
-                <span className="map-destination__name">{location.locationName}</span>
-                <span className="map-destination__detail">{location.serviceArea || location.area || location.serviceCode}</span>
-              </button>
+                <button
+                  type="button"
+                  className={`map-destination${focusedServiceId === location.id ? ' map-destination--active' : ''}`}
+                  aria-pressed={focusedServiceId === location.id}
+                  onClick={() => {
+                    setFocusedServiceId(location.id)
+                    mapRef.current?.panTo({ lat: location.latitude!, lng: location.longitude! })
+                    mapRef.current?.setZoom(15)
+                  }}
+                >
+                  <span className="map-destination__kind">Service location</span>
+                  <span className="map-destination__name">{location.locationName}</span>
+                  <span className="map-destination__detail">{location.serviceArea || location.area || location.serviceCode}</span>
+                </button>
+                {canManageServiceLocations && onDeleteLocation && (
+                  <button
+                    type="button"
+                    className="map-destination__delete"
+                    aria-label={`Remove service location ${location.locationName}`}
+                    title={`Remove ${location.locationName} from active service locations`}
+                    onClick={() => onDeleteLocation('service', location.id, location.locationName)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+            {warehouses.map((warehouse) => (
+              <div key={warehouse.id} className="map-destination-row">
+                <button
+                  type="button"
+                  className="map-destination"
+                  onClick={() => {
+                    mapRef.current?.panTo({ lat: warehouse.latitude, lng: warehouse.longitude })
+                    mapRef.current?.setZoom(15)
+                  }}
+                >
+                  <span className="map-destination__kind">Warehouse</span>
+                  <span className="map-destination__name">{warehouse.warehouseName}</span>
+                  <span className="map-destination__detail">{warehouse.warehouseCode}</span>
+                </button>
+                {canManageWarehouses && onDeleteLocation && (
+                  <button
+                    type="button"
+                    className="map-destination__delete"
+                    aria-label={`Remove warehouse ${warehouse.warehouseName}`}
+                    title={`Remove ${warehouse.warehouseName} from active warehouses`}
+                    onClick={() => onDeleteLocation('warehouse', warehouse.id, warehouse.warehouseName)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         </div>

@@ -58,10 +58,20 @@ export function LocationsManager({
     setLoading(true)
     setError(null)
     try {
-      const [warehouseList, serviceLocationPage] = await Promise.all([
+      const [warehouseList, firstServiceLocationPage] = await Promise.all([
         api.listWarehouses(),
-        api.listServiceLocations({ page_size: 200 }),
+        api.listServiceLocations({ page: 1, page_size: 1000 }),
       ])
+      const remainingPages = await Promise.all(
+        Array.from(
+          { length: Math.max(0, firstServiceLocationPage.meta.totalPages - 1) },
+          (_, index) => api.listServiceLocations({ page: index + 2, page_size: 1000 }),
+        ),
+      )
+      const serviceLocationItems = [
+        ...firstServiceLocationPage.items,
+        ...remainingPages.flatMap((page) => page.items),
+      ]
       // A deleted location is gone for good from this page -- there is no
       // "Reactivate" here, so an INACTIVE record has nothing left to show.
       setWarehouses(
@@ -70,7 +80,7 @@ export function LocationsManager({
           .map((item) => ({ key: item.id, saved: item })),
       )
       setServiceLocations(
-        serviceLocationPage.items
+        serviceLocationItems
           .filter((item) => item.status === 'ACTIVE')
           .map((item) => ({ key: item.id, saved: item })),
       )
