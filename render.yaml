@@ -74,14 +74,12 @@ services:
         fromDatabase: { name: chennai-svc-db, property: password }
       - key: POSTGRES_DB
         fromDatabase: { name: chennai-svc-db, property: database }
-      # Set these two AFTER the first deploy, once Render has assigned the
-      # actual service URLs (a chosen `name:` above isn't guaranteed to be the
-      # live hostname if it collides with an existing global name on Render).
-      # CORS_ORIGINS = the frontend's URL, e.g. https://chennai-svc-frontend.onrender.com
+      # The Customer Directory frontend is hosted at this exact HTTPS origin.
+      # Add any other deployed frontend origins as a comma-separated list.
       # TRUSTED_HOSTS is only enforced when ENVIRONMENT=production, so it's
       # inert here (see app/main.py) -- left blank on purpose.
       - key: CORS_ORIGINS
-        sync: false
+        value: https://service.vendolite.net
 
   - type: web
     name: chennai-svc-frontend
